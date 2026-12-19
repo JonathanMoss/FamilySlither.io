@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>FamilySlither.io</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="arena-canvas" aria-label="Slither arena"></canvas>
+
+    <!-- Top-left HUD: Score, FPS, Ping, Debug indicator -->
+    <aside id="hud" class="hud-panel" hidden>
+      <div class="hud-row"><span>Length</span><strong id="hud-mass">30</strong></div>
+      <div class="hud-row"><span>Rank</span><strong id="hud-rank">-</strong></div>
+      <div class="hud-row"><span>FPS</span><strong id="hud-fps">60</strong></div>
+      <div class="hud-row"><span>Ping</span><strong id="hud-ping">-- ms</strong></div>
+      <div id="hud-debug-badge" class="debug-badge" hidden>DEBUG OVERLAY ON</div>
+    </aside>
+
+    <!-- Top-right Leaderboard -->
+    <aside id="leaderboard" class="hud-panel" hidden>
+      <h2>Leaderboard</h2>
+      <ol id="leaderboard-list"></ol>
+    </aside>
+
+    <!-- Bottom-left Live RL Training Panel -->
+    <aside id="rl-panel" class="hud-panel rl-panel" hidden>
+      <div class="rl-header">
+        <span>RL Training</span>
+        <span id="rl-status-pill" class="rl-pill">IDLE</span>
+      </div>
+      <div class="hud-row"><span>Model / ONNX Bots</span><strong id="rl-model-info">v0 · 0</strong></div>
+      <div class="hud-row"><span>Steps / SPS</span><strong id="rl-steps-info">--</strong></div>
+      <div class="hud-row"><span>Mean Mass / Rew</span><strong id="rl-reward-info">--</strong></div>
+      <div class="rl-progress-track"><div id="rl-progress-bar" class="rl-progress-bar"></div></div>
+      <svg id="rl-sparkline" class="rl-sparkline" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="RL reward history"></svg>
+    </aside>
+
+    <!-- Bottom-center Spectator Controls -->
+    <nav id="spectate-bar" class="hud-panel spectate-bar" hidden aria-label="Spectator controls">
+      <button id="spec-prev" type="button" class="spec-btn">◀ Prev</button>
+      <div class="spec-target">
+        <span class="spec-label">Viewing</span>
+        <strong id="spec-name">Auto</strong>
+      </div>
+      <button id="spec-next" type="button" class="spec-btn">Next ▶</button>
+      <button id="spec-free" type="button" class="spec-btn">Free Roam</button>
+      <button id="spec-onnx" type="button" class="spec-btn spec-accent" hidden>Follow [ONNX]</button>
+      <button id="spec-debug" type="button" class="spec-btn" hidden>Rays</button>
+      <button id="spec-play" type="button" class="spec-btn spec-primary">Play</button>
+    </nav>
+
+    <!-- Bottom-right Minimap -->
+    <canvas id="minimap-canvas" width="150" height="150" hidden aria-label="Arena minimap"></canvas>
+
+    <!-- Native Modal Dialog for Join / Respawn -->
+    <dialog id="join-dialog" closedby="none" aria-labelledby="dialog-title">
+      <h1 id="dialog-title">FamilySlither.io</h1>
+      <p id="death-summary" class="death-summary" hidden></p>
+
+      <form id="join-form" method="dialog">
+        <label class="field-label" for="nickname-input">Nickname</label>
+        <input
+          id="nickname-input"
+          name="nickname"
+          type="text"
+          maxlength="24"
+          placeholder="Enter your name..."
+          autocomplete="nickname"
+          autofocus
+        />
+
+        <fieldset class="skin-fieldset">
+          <legend class="field-label">Choose Skin</legend>
+          <div id="skin-picker" class="skin-grid"></div>
+        </fieldset>
+
+        <div class="dialog-actions">
+          <button id="play-button" type="submit" value="play" class="play-btn">Play</button>
+          <button id="spectate-button" type="button" class="spectate-btn">Observe</button>
+        </div>
+      </form>
+      <p class="controls-hint">Move mouse to steer · Hold click or Space to boost · Observe to watch or freely explore</p>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+target/
+web/node_modules/
+web/dist/
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
+rl/.venv/
+**/__pycache__/
+.pytest_cache/
+models/*.pt
+models/rl_stats.json
+.env
+.env.*
+*.log
+.DS_Store

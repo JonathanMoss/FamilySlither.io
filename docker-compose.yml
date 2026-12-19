@@ -1,0 +1,37 @@
+services:
+  slither-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: family-slither-server
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      BIND_ADDR: "0.0.0.0:8080"
+      MIN_BOTS: "${MIN_BOTS:-6}"
+      MAX_PLAYERS: "${MAX_PLAYERS:-12}"
+      ARENA_RADIUS: "${ARENA_RADIUS:-2000}"
+      TICK_RATE_HZ: "${TICK_RATE_HZ:-30}"
+      ONNX_MODEL_PATH: "${ONNX_MODEL_PATH:-/models/slither_ppo.onnx}"
+      ONNX_BOTS: "${ONNX_BOTS:-6}"
+      RUST_LOG: "${RUST_LOG:-slither_server=info}"
+    volumes:
+      - ./models:/models:ro
+    restart: unless-stopped
+    mem_limit: 256m
+
+  rl-train:
+    profiles: ["rl-train"]
+    build:
+      context: .
+      dockerfile: Dockerfile.rl
+    container_name: family-slither-rl-train
+    volumes:
+      - ./models:/models
+    command:
+      - "--num-envs"
+      - "32"
+      - "--total-timesteps"
+      - "200000"
+      - "--export-onnx"
+      - "/models/slither_ppo.onnx"

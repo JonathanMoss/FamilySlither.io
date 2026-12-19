@@ -1,0 +1,20 @@
+[package]
+name = "slither-py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-speed Python RL bridge (PyO3 + numpy + rayon Gymnasium vectorized environment)"
+
+[lib]
+name = "slither_py"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["extension-module"]
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+slither-core = { path = "../slither-core" }
+pyo3 = { version = "0.24" }
+numpy = "0.24"
+rayon = "1.10"

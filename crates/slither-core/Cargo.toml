@@ -1,0 +1,8 @@
+[package]
+name = "slither-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic headless simulation engine, spatial hash, raycast observations, and heuristic bots for FamilySlither.io"
+
+[dependencies]

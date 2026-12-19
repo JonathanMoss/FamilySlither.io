@@ -1,0 +1,10 @@
+target/
+web/node_modules/
+web/dist/
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
+rl/.venv/
+rl/__pycache__/
+.pytest_cache/
+.git/

@@ -1,0 +1,6 @@
+numpy>=1.26
+gymnasium>=1.0
+onnx>=1.16
+onnxruntime>=1.19
+pytest>=8.0
+maturin>=1.7
