@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use slither_core::{
-    shortest_angle_diff, ControlKind, InputAction, PelletKind, SnakeId, World,
+    shortest_angle_diff, ControlKind, InputAction, PelletKind, SnakeId, World, NUM_RAYS,
 };
 
 use crate::state::{evict_bot_if_full, AppState};
@@ -50,9 +50,19 @@ pub struct AgentActionResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ThreatSummary {
     pub snake_id: SnakeId,
+    /// Distance to the closest body segment of this enemy snake.
     pub dist: f32,
+    /// Relative angle (radians, egocentric) to the closest body segment.
     pub rel_angle: f32,
     pub radius: f32,
+    /// Distance to the enemy snake's head.
+    pub head_dist: f32,
+    /// Relative angle (radians, egocentric) to the enemy snake's head.
+    pub head_rel_angle: f32,
+    /// World heading (radians) of the enemy snake.
+    pub heading: f32,
+    pub mass: f32,
+    pub is_boosting: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -64,6 +74,7 @@ pub struct FoodSummary {
 }
 
 /// Token-efficient semantic snapshot returned to external AI agents.
+/// Includes the same 24-ray egocentric obstacle/food scan seen by ONNX RL bots.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AgentStateSummary {
     pub snake_id: SnakeId,
@@ -78,6 +89,14 @@ pub struct AgentStateSummary {
     pub wall_distance: f32,
     pub is_boosting: bool,
     pub can_boost: bool,
+    /// Maximum range (world units) of the 24 egocentric rays.
+    pub ray_max_dist: f32,
+    /// 24 egocentric rays (`0..2π` relative to `heading`): normalized obstacle/wall clearance (`0.0`=hit, `1.0`=clear).
+    pub ray_dangers: Vec<f32>,
+    /// 24 egocentric rays: normalized distance to nearest food in sector (`1.0`=none).
+    pub ray_food_dists: Vec<f32>,
+    /// 24 egocentric rays: normalized value of best/nearest pellet in sector (`0.0..=1.0`).
+    pub ray_food_values: Vec<f32>,
     pub nearby_threats: Vec<ThreatSummary>,
     pub food_clusters: Vec<FoodSummary>,
 }
@@ -98,6 +117,10 @@ pub fn build_semantic_state(world: &World, snake_id: SnakeId) -> AgentStateSumma
             wall_distance: 0.0,
             is_boosting: false,
             can_boost: false,
+            ray_max_dist: world.config.ray_max_dist,
+            ray_dangers: Vec::new(),
+            ray_food_dists: Vec::new(),
+            ray_food_values: Vec::new(),
             nearby_threats: Vec::new(),
             food_clusters: Vec::new(),
         };
@@ -111,7 +134,22 @@ pub fn build_semantic_state(world: &World, snake_id: SnakeId) -> AgentStateSumma
     let dist_center = (hx * hx + hy * hy).sqrt();
     let wall_distance = (world.config.arena_radius - snake.radius - dist_center).max(0.0);
 
-    // Nearest segment per enemy snake within 550 units.
+    // 24-ray egocentric scan matching ONNX RL bots & heuristic bots.
+    let (ray_dangers, ray_food_dists, ray_food_values) = if let Some(obs) = world.observe_snake(snake_id) {
+        let mut dangers = Vec::with_capacity(NUM_RAYS);
+        let mut food_dists = Vec::with_capacity(NUM_RAYS);
+        let mut food_vals = Vec::with_capacity(NUM_RAYS);
+        for i in 0..NUM_RAYS {
+            dangers.push((obs.ray_danger(i).clamp(0.0, 1.0) * 100.0).round() / 100.0);
+            food_dists.push((obs.ray_food_dist(i).clamp(0.0, 1.0) * 100.0).round() / 100.0);
+            food_vals.push((obs.ray_food_value(i).clamp(0.0, 1.0) * 100.0).round() / 100.0);
+        }
+        (dangers, food_dists, food_vals)
+    } else {
+        (Vec::new(), Vec::new(), Vec::new())
+    };
+
+    // Nearest segment + head telemetry per enemy snake within 550 units.
     let mut threats: Vec<ThreatSummary> = Vec::new();
     for other in &world.snakes {
         if !other.alive || other.id == snake_id {
@@ -131,18 +169,27 @@ pub fn build_semantic_state(world: &World, snake_id: SnakeId) -> AgentStateSumma
         if let Some((dx, dy)) = best_pt {
             let dist = best_d2.sqrt();
             let rel_angle = shortest_angle_diff(heading, dy.atan2(dx));
+            let hdx = other.head_x() - hx;
+            let hdy = other.head_y() - hy;
+            let head_dist = (hdx * hdx + hdy * hdy).sqrt();
+            let head_rel_angle = shortest_angle_diff(heading, hdy.atan2(hdx));
             threats.push(ThreatSummary {
                 snake_id: other.id,
                 dist: (dist * 10.0).round() / 10.0,
                 rel_angle: (rel_angle * 100.0).round() / 100.0,
                 radius: (other.radius * 10.0).round() / 10.0,
+                head_dist: (head_dist * 10.0).round() / 10.0,
+                head_rel_angle: (head_rel_angle * 100.0).round() / 100.0,
+                heading: (other.heading * 1000.0).round() / 1000.0,
+                mass: (other.mass * 10.0).round() / 10.0,
+                is_boosting: other.is_boosting,
             });
         }
     }
     threats.sort_by(|a, b| a.dist.partial_cmp(&b.dist).unwrap_or(std::cmp::Ordering::Equal));
-    threats.truncate(5);
+    threats.truncate(6);
 
-    // Top 5 food targets scored by value / (dist + 40).
+    // Top 10 food targets scored by value / (dist + 40).
     let mut foods: Vec<(f32, FoodSummary)> = Vec::new();
     world.pellet_grid.query_aabb(hx, hy, 500.0, |entry| {
         let p = &world.pellets[entry.owner_idx as usize];
@@ -170,7 +217,7 @@ pub fn build_semantic_state(world: &World, snake_id: SnakeId) -> AgentStateSumma
         }
     });
     foods.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let food_clusters = foods.into_iter().take(5).map(|(_, f)| f).collect();
+    let food_clusters = foods.into_iter().take(10).map(|(_, f)| f).collect();
 
     AgentStateSummary {
         snake_id,
@@ -185,6 +232,10 @@ pub fn build_semantic_state(world: &World, snake_id: SnakeId) -> AgentStateSumma
         wall_distance: (wall_distance * 10.0).round() / 10.0,
         is_boosting: snake.is_boosting,
         can_boost: snake.can_boost(&world.config),
+        ray_max_dist: world.config.ray_max_dist,
+        ray_dangers,
+        ray_food_dists,
+        ray_food_values,
         nearby_threats: threats,
         food_clusters,
     }

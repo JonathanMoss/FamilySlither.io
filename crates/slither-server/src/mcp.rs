@@ -108,7 +108,7 @@ pub async fn mcp_handler(
                     },
                     {
                         "name": "observe_arena",
-                        "description": "Get a compact semantic summary of your snake's position, wall distance, nearby threats, and food clusters.",
+                        "description": "Get a compact semantic summary of your snake's position, wall distance, 24-ray egocentric obstacle/food scans, nearby threats (including enemy heads, headings, and mass), and top 10 food clusters.",
                         "inputSchema": {
                             "type": "object",
                             "required": ["snake_id"],
