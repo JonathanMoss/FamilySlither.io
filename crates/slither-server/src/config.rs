@@ -13,6 +13,7 @@ pub struct ServerConfig {
     pub world_seed: u64,
     pub onnx_model_path: Option<PathBuf>,
     pub onnx_bots: usize,
+    pub max_mcp_agents: usize,
 }
 
 impl Default for ServerConfig {
@@ -24,6 +25,7 @@ impl Default for ServerConfig {
             world_seed: 2026_01_01,
             onnx_model_path: None,
             onnx_bots: 0,
+            max_mcp_agents: 5,
         }
     }
 }
@@ -75,6 +77,11 @@ impl ServerConfig {
         if let Ok(v) = env::var("ONNX_BOTS") {
             if let Ok(n) = v.parse::<usize>() {
                 cfg.onnx_bots = n;
+            }
+        }
+        if let Ok(v) = env::var("MAX_MCP_AGENTS") {
+            if let Ok(n) = v.parse::<usize>() {
+                cfg.max_mcp_agents = n;
             }
         }
 

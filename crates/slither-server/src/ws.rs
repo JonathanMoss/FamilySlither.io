@@ -14,7 +14,7 @@ use crate::protocol::{
     decode_client_message, encode_death, encode_pong, encode_snapshot, encode_welcome,
     ClientMessage,
 };
-use crate::state::AppState;
+use crate::state::{evict_bot_if_full, AppState};
 
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -52,41 +52,8 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                         world.remove_snake(old_id);
                                     }
                                     // Maintain max_players cap: when a human joins a full arena,
-                                    // eliminate a bot as though it died (bursting into pellets),
-                                    // keeping HeuristicBot and NeuralBot populations balanced.
-                                    if world.snakes.len() >= world.config.max_players {
-                                        let heur_count = world
-                                            .snakes
-                                            .iter()
-                                            .filter(|s| s.alive && s.control == ControlKind::HeuristicBot)
-                                            .count();
-                                        let neural_count = world
-                                            .snakes
-                                            .iter()
-                                            .filter(|s| s.alive && s.control == ControlKind::NeuralBot)
-                                            .count();
-                                        let target_kind = if neural_count > heur_count {
-                                            ControlKind::NeuralBot
-                                        } else if heur_count > 0 {
-                                            ControlKind::HeuristicBot
-                                        } else {
-                                            ControlKind::NeuralBot
-                                        };
-                                        let victim_id = world
-                                            .snakes
-                                            .iter()
-                                            .filter(|s| s.alive && s.control == target_kind)
-                                            .min_by(|a, b| {
-                                                a.mass
-                                                    .partial_cmp(&b.mass)
-                                                    .unwrap_or(std::cmp::Ordering::Equal)
-                                                    .then_with(|| a.id.cmp(&b.id))
-                                            })
-                                            .map(|s| s.id);
-                                        if let Some(vid) = victim_id {
-                                            world.kill_snake_as_death(vid);
-                                        }
-                                    }
+                                    // eliminate a bot as though it died (bursting into pellets).
+                                    evict_bot_if_full(&mut world);
                                     if let Some(new_id) = world.spawn_snake(name, skin_id, ControlKind::Human) {
                                         world.rebuild_spatial_grids();
                                         snake_id = Some(new_id);

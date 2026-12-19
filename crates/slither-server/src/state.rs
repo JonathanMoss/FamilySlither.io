@@ -208,6 +208,49 @@ impl AppState {
     }
 }
 
+/// If the arena is at `max_players`, eliminates the smallest bot (keeping heuristic and
+/// ONNX neural bots balanced) as though it died—bursting into death-drop pellets—so a
+/// human player or external MCP agent can take its slot.
+pub fn evict_bot_if_full(world: &mut World) {
+    if world.snakes.len() < world.config.max_players {
+        return;
+    }
+    let heur_count = world
+        .snakes
+        .iter()
+        .filter(|s| s.alive && s.control == ControlKind::HeuristicBot)
+        .count();
+    let neural_count = world
+        .snakes
+        .iter()
+        .filter(|s| s.alive && s.control == ControlKind::NeuralBot)
+        .count();
+    if heur_count == 0 && neural_count == 0 {
+        return;
+    }
+    let target_kind = if neural_count > heur_count {
+        ControlKind::NeuralBot
+    } else if heur_count > 0 {
+        ControlKind::HeuristicBot
+    } else {
+        ControlKind::NeuralBot
+    };
+    let victim_id = world
+        .snakes
+        .iter()
+        .filter(|s| s.alive && s.control == target_kind)
+        .min_by(|a, b| {
+            a.mass
+                .partial_cmp(&b.mass)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        })
+        .map(|s| s.id);
+    if let Some(vid) = victim_id {
+        world.kill_snake_as_death(vid);
+    }
+}
+
 /// Spawns the authoritative fixed-timestep simulation loop on the Tokio runtime.
 pub fn spawn_game_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let tick_ms = (1000.0 / state.config.tick_rate_hz.max(1) as f64).round() as u64;

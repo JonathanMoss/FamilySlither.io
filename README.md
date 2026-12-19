@@ -73,7 +73,8 @@ Environment variables supported by `slither-server` and `docker-compose.yml`:
 | `ARENA_RADIUS` | `2000` | Circular arena radius in world units |
 | `MIN_BOTS` | `6` | Target number of built-in heuristic bots |
 | `ONNX_BOTS` | `6` | Target number of ONNX RL bots |
-| `MAX_PLAYERS` | `12` | Total snake cap (humans + bots) |
+| `MAX_PLAYERS` | `12` | Total snake cap (humans + bots + MCP agents) |
+| `MAX_MCP_AGENTS` | `5` | Maximum concurrent external MCP / REST agents |
 | `TICK_RATE_HZ` | `30` | Authoritative simulation tick rate |
 | `ONNX_MODEL_PATH` | `/models/slither_ppo.onnx` | Path to ONNX policy (watched for hot-reload) |
 

@@ -11,7 +11,7 @@ use slither_core::{
     shortest_angle_diff, ControlKind, InputAction, PelletKind, SnakeId, World,
 };
 
-use crate::state::AppState;
+use crate::state::{evict_bot_if_full, AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct AgentJoinRequest {
@@ -196,6 +196,21 @@ pub async fn agent_join(
     Json(req): Json<AgentJoinRequest>,
 ) -> Result<Json<AgentJoinResponse>, (StatusCode, String)> {
     let mut world = state.world.write().await;
+    let active_agents = world
+        .snakes
+        .iter()
+        .filter(|s| s.alive && s.control == ControlKind::ExternalAgent)
+        .count();
+    if active_agents >= state.config.max_mcp_agents {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "Max external agents reached (limit: {})",
+                state.config.max_mcp_agents
+            ),
+        ));
+    }
+    evict_bot_if_full(&mut world);
     let snake_id = world
         .spawn_snake(req.name, req.skin_id, ControlKind::ExternalAgent)
         .ok_or_else(|| (StatusCode::SERVICE_UNAVAILABLE, "Arena is full".to_string()))?;

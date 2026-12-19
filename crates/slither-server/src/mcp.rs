@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use slither_core::{ControlKind, InputAction, SnakeId};
 
 use crate::agent::build_semantic_state;
-use crate::state::AppState;
+use crate::state::{evict_bot_if_full, AppState};
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
@@ -171,6 +171,22 @@ async fn handle_tool_call(
             let skin_id = args.get("skin_id").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
 
             let mut world = state.world.write().await;
+            let active_agents = world
+                .snakes
+                .iter()
+                .filter(|s| s.alive && s.control == ControlKind::ExternalAgent)
+                .count();
+            if active_agents >= state.config.max_mcp_agents {
+                return Json(JsonRpcResponse::err(
+                    id,
+                    -32000,
+                    format!(
+                        "Max external agents reached (limit: {})",
+                        state.config.max_mcp_agents
+                    ),
+                ));
+            }
+            evict_bot_if_full(&mut world);
             let Some(snake_id) = world.spawn_snake(name, skin_id, ControlKind::ExternalAgent) else {
                 return Json(JsonRpcResponse::err(id, -32000, "Arena is full"));
             };

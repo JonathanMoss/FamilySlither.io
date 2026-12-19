@@ -10,6 +10,7 @@ services:
       BIND_ADDR: "0.0.0.0:8080"
       MIN_BOTS: "${MIN_BOTS:-6}"
       MAX_PLAYERS: "${MAX_PLAYERS:-12}"
+      MAX_MCP_AGENTS: "${MAX_MCP_AGENTS:-5}"
       ARENA_RADIUS: "${ARENA_RADIUS:-2000}"
       TICK_RATE_HZ: "${TICK_RATE_HZ:-30}"
       ONNX_MODEL_PATH: "${ONNX_MODEL_PATH:-/models/slither_ppo.onnx}"

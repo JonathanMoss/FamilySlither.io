@@ -415,3 +415,74 @@ async fn embedded_frontend_assets_are_served() {
     server_h.abort();
     loop_h.abort();
 }
+
+#[tokio::test]
+async fn mcp_join_evicts_bot_and_enforces_max_five_agents() {
+    let mut cfg = ServerConfig::default();
+    cfg.arena.min_bots = 6;
+    cfg.arena.max_players = 6;
+    cfg.max_mcp_agents = 5;
+    let state = AppState::new(cfg);
+    let app = build_router(state.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_h = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mcp_url = format!("http://{addr}/mcp");
+
+    // Arena starts full with 6 bots; 5 MCP agents should each evict a bot and join.
+    for i in 1..=5 {
+        let res: JsonRpcResponse = client
+            .post(&mcp_url)
+            .json(&json!({
+                "jsonrpc": "2.0",
+                "id": i,
+                "method": "tools/call",
+                "params": {
+                    "name": "join_game",
+                    "arguments": { "name": format!("MCP-{i}"), "skin_id": i }
+                }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(res.error.is_none(), "agent {i} should join: {:?}", res.error);
+    }
+
+    // 6th MCP agent must be rejected by the max_mcp_agents = 5 limit.
+    let res6: JsonRpcResponse = client
+        .post(&mcp_url)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "join_game",
+                "arguments": { "name": "MCP-6", "skin_id": 6 }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let err = res6.error.expect("6th MCP agent should be rejected");
+    assert!(err.message.contains("Max external agents reached"));
+
+    let world = state.world.read().await;
+    assert_eq!(world.snakes.len(), 6);
+    assert!(
+        !world.pellets.is_empty(),
+        "evicted bots should have burst into death pellets"
+    );
+
+    server_h.abort();
+}
