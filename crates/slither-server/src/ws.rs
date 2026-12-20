@@ -71,9 +71,19 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                     if let Some(old_id) = snake_id.take() {
                                         world.remove_snake(old_id);
                                     }
-                                    // Maintain max_players cap: when a human joins a full arena,
-                                    // eliminate a bot as though it died (bursting into pellets).
-                                    evict_bot_if_full(&mut world);
+                                    // If no other humans are currently in the arena, reset the
+                                    // match fresh so the human starts on a level playing field.
+                                    let other_humans = world
+                                        .snakes
+                                        .iter()
+                                        .filter(|s| s.alive && s.control == ControlKind::Human)
+                                        .count();
+                                    if other_humans == 0 {
+                                        state.reset_arena_for_first_human(&mut world);
+                                    } else {
+                                        // Maintain max_players cap by eliminating a bot as though it died.
+                                        evict_bot_if_full(&mut world);
+                                    }
                                     let join_name = name.clone();
                                     if let Some(new_id) = world.spawn_snake(name, skin_id, ControlKind::Human) {
                                         world.rebuild_spatial_grids();

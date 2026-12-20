@@ -179,6 +179,53 @@ impl AppState {
         }
     }
 
+    /// Resets the arena (world, bots, pellets, and session leaderboard stats) to a fresh
+    /// match when the first human player joins an empty-of-humans arena.
+    /// Leaves the persistent Family Hall of Fame (`highscores`) untouched.
+    pub fn reset_arena_for_first_human(&self, world: &mut World) {
+        let next_seed = world
+            .rng
+            .next_u64()
+            .wrapping_add(world.tick)
+            .wrapping_add(1);
+        let has_onnx = self.onnx_runner.lock().unwrap().is_some();
+        let bot_slots = self.config.arena.max_players.saturating_sub(1);
+        let target_onnx = if has_onnx {
+            self.config.onnx_bots.min((bot_slots + 1) / 2)
+        } else {
+            0
+        };
+        let target_heur = self
+            .config
+            .arena
+            .min_bots
+            .min(bot_slots.saturating_sub(target_onnx));
+
+        let mut fresh_cfg = self.config.arena.clone();
+        fresh_cfg.min_bots = target_heur;
+        *world = World::new(fresh_cfg, next_seed);
+
+        let mut active_onnx = 0usize;
+        if has_onnx {
+            for i in 0..target_onnx {
+                let name = pick_unique_bot_name(NEURAL_BOT_NAMES, &world.snakes, &mut world.rng);
+                if world
+                    .spawn_snake(name, ((i + 5) % 12) as u8, ControlKind::NeuralBot)
+                    .is_some()
+                {
+                    active_onnx += 1;
+                }
+            }
+            world.rebuild_spatial_grids();
+        }
+        self.metrics
+            .onnx_bots_active
+            .store(active_onnx, Ordering::Relaxed);
+        self.session_stats.lock().unwrap().clear();
+        self.agent_tokens.lock().unwrap().clear();
+        self.metrics.agent_sessions.store(0, Ordering::Relaxed);
+    }
+
     /// Returns `(by_rank, by_length)` top-10 session leaderboard tables.
     pub fn session_leaderboard_snapshot(
         &self,

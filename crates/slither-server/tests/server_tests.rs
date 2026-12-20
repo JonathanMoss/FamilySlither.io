@@ -611,3 +611,75 @@ async fn highscores_persist_and_serve_over_api() {
     let _ = std::fs::remove_file(&tmp_path);
     server_h.abort();
 }
+
+#[tokio::test]
+async fn first_human_join_resets_arena_while_second_human_preserves_match() {
+    let mut cfg = ServerConfig::default();
+    cfg.arena.min_bots = 4;
+    cfg.arena.max_players = 4;
+    let state = AppState::new(cfg);
+
+    // Advance the bot-only world and fatten a bot so we can verify reset clears it.
+    {
+        let mut w = state.world.write().await;
+        for _ in 0..30 {
+            w.tick();
+        }
+        if let Some(bot) = w.snakes.first_mut() {
+            bot.mass = 500.0;
+        }
+        assert!(w.tick >= 30);
+    }
+
+    let app = build_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_h = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Human 1 joins an arena with 0 humans -> must reset tick to 0 and bots back to initial_mass.
+    let (mut ws1, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    ws1.send(Message::Binary(encode_join("Player1", 0, false).into()))
+        .await
+        .unwrap();
+    let welcome1 = ws1.next().await.unwrap().unwrap();
+    assert_eq!(welcome1.into_data()[0], S2C_WELCOME);
+
+    {
+        let w = state.world.read().await;
+        assert_eq!(w.tick, 0, "arena tick should reset when first human joins");
+        assert!(
+            w.snakes.iter().all(|s| s.mass <= w.config.initial_mass + 1.0),
+            "all bots should be reset to initial mass"
+        );
+    }
+
+    // Advance match while Player1 is alive, then have Player2 join -> must NOT reset!
+    {
+        let mut w = state.world.write().await;
+        for _ in 0..15 {
+            w.tick();
+        }
+    }
+    let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    ws2.send(Message::Binary(encode_join("Player2", 1, false).into()))
+        .await
+        .unwrap();
+    let welcome2 = ws2.next().await.unwrap().unwrap();
+    assert_eq!(welcome2.into_data()[0], S2C_WELCOME);
+
+    {
+        let w = state.world.read().await;
+        assert!(
+            w.tick >= 15,
+            "second human joining must NOT reset an active human match"
+        );
+    }
+
+    server_h.abort();
+}
