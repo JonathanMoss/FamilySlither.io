@@ -486,3 +486,128 @@ async fn mcp_join_evicts_bot_and_enforces_max_five_agents() {
 
     server_h.abort();
 }
+
+#[tokio::test]
+async fn mcp_leave_game_removes_snake_and_revokes_token() {
+    let (addr, server_h, loop_h) = spawn_test_server().await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mcp_url = format!("http://{addr}/mcp");
+
+    let join_res: JsonRpcResponse = client
+        .post(&mcp_url)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "join_game",
+                "arguments": { "name": "TempAgent", "skin_id": 2 }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let join_text = join_res.result.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let join_payload: Value = serde_json::from_str(&join_text).unwrap();
+    let token = join_payload["agent_token"].as_str().unwrap().to_string();
+    let snake_id = join_payload["snake_id"].as_u64().unwrap();
+
+    // Cleanly leave_game
+    let leave_res: JsonRpcResponse = client
+        .post(&mcp_url)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "leave_game",
+                "arguments": { "agent_token": token, "snake_id": snake_id }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(leave_res.error.is_none());
+    let leave_text = leave_res.result.unwrap()["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let leave_payload: Value = serde_json::from_str(&leave_text).unwrap();
+    assert_eq!(leave_payload["left"], true);
+    assert_eq!(leave_payload["removed"], true);
+
+    // Token must now be revoked so further steer_snake calls fail with Unauthorized
+    let steer_res: JsonRpcResponse = client
+        .post(&mcp_url)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "steer_snake",
+                "arguments": { "agent_token": token, "snake_id": snake_id, "target_angle": 0.5 }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(steer_res.error.is_some());
+
+    server_h.abort();
+    loop_h.abort();
+}
+
+#[tokio::test]
+async fn highscores_persist_and_serve_over_api() {
+    let tmp_path = std::env::temp_dir().join(format!(
+        "family_slither_hs_{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let mut cfg = ServerConfig::default();
+    cfg.highscores_path = Some(tmp_path.clone());
+    let state = AppState::new(cfg);
+    state.highscores.lock().unwrap().record("Alice", 412.6, 4, 145);
+    state.highscores.lock().unwrap().record("Bob", 250.0, 2, 90);
+
+    let app = build_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_h = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let body: Value = client
+        .get(format!("http://{addr}/api/highscores"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(body["top_length"][0]["name"], "Alice");
+    assert_eq!(body["top_length"][0]["mass"], 413);
+    assert_eq!(body["top_kills"][0]["kills"], 4);
+    assert!(tmp_path.exists());
+
+    // Reload from disk to verify persistence
+    let reloaded = slither_server::highscores::HighScores::load(Some(tmp_path.clone()));
+    assert_eq!(reloaded.snapshot().top_length[0].name, "Alice");
+
+    let _ = std::fs::remove_file(&tmp_path);
+    server_h.abort();
+}

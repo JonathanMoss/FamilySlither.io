@@ -13,12 +13,101 @@ function lerpAngle(a: number, b: number, t: number): number {
   return a + diff * t;
 }
 
+interface DeathParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  bornAt: number;
+  lifeMs: number;
+}
+
+interface MagnetPellet {
+  startX: number;
+  startY: number;
+  targetSnakeId: number;
+  radius: number;
+  color: string;
+  bornAt: number;
+  durationMs: number;
+}
+
 export class ArenaRenderer {
   private ctx: CanvasRenderingContext2D;
   private minimapCtx: CanvasRenderingContext2D;
   private camX = 0;
   private camY = 0;
   private camZoom = 1.0;
+  private particles: DeathParticle[] = [];
+  private magnetPellets: MagnetPellet[] = [];
+  private lastPelletMap = new Map<number, { x: number; y: number; radius: number; colorId: number }>();
+
+  spawnDeathBurst(x: number, y: number, mass: number): void {
+    const now = performance.now();
+    const count = Math.min(36, Math.max(14, Math.round(mass * 0.14)));
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * TAU + (Math.random() - 0.5) * 0.35;
+      const spd = 70 + Math.random() * 210;
+      const color = PELLET_COLORS[Math.floor(Math.random() * PELLET_COLORS.length)];
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        radius: 3 + Math.random() * 4.5,
+        color,
+        bornAt: now,
+        lifeMs: 420 + Math.random() * 260,
+      });
+    }
+    if (this.particles.length > 200) {
+      this.particles.splice(0, this.particles.length - 200);
+    }
+  }
+
+  onSnapshotReceived(snap: Snapshot, now: number): void {
+    const currIds = new Set<number>();
+    for (const p of snap.pellets) {
+      currIds.add(p.id);
+    }
+    // Detect pellets that vanished right next to a snake head -> magnet pull animation!
+    for (const [pid, old] of this.lastPelletMap) {
+      if (currIds.has(pid)) continue;
+      let bestSnakeId = 0;
+      let bestDistSq = 95 * 95;
+      for (const [sid, s] of snap.snakes) {
+        if (s.segments.length < 2) continue;
+        const dx = old.x - s.segments[0];
+        const dy = old.y - s.segments[1];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+          bestDistSq = d2;
+          bestSnakeId = sid;
+        }
+      }
+      if (bestSnakeId !== 0) {
+        this.magnetPellets.push({
+          startX: old.x,
+          startY: old.y,
+          targetSnakeId: bestSnakeId,
+          radius: old.radius,
+          color: PELLET_COLORS[old.colorId % PELLET_COLORS.length],
+          bornAt: now,
+          durationMs: 115,
+        });
+      }
+    }
+    if (this.magnetPellets.length > 90) {
+      this.magnetPellets.splice(0, this.magnetPellets.length - 90);
+    }
+
+    this.lastPelletMap.clear();
+    for (const p of snap.pellets) {
+      this.lastPelletMap.set(p.id, { x: p.x, y: p.y, radius: p.radius, colorId: p.colorId });
+    }
+  }
 
   getCamera(): { x: number; y: number; zoom: number } {
     return { x: this.camX, y: this.camY, zoom: this.camZoom };
@@ -113,11 +202,26 @@ export class ArenaRenderer {
     ctx.translate(-this.camX, -this.camY);
 
     this.drawArenaBoundary(ctx, curr.arenaRadius);
+    if (curr.bigDrop) {
+      this.drawBigDropBeacon(ctx, curr.bigDrop.x, curr.bigDrop.y, now);
+    }
     this.drawPellets(ctx, curr, now);
+    this.drawMagnetPellets(ctx, curr, now);
+    this.drawParticles(ctx, now);
 
+    const leaderId = curr.leaderboard.length > 0 ? curr.leaderboard[0].id : 0;
     for (const [id, snake] of curr.snakes) {
       const prevSnake = prev?.snakes.get(id) ?? null;
-      this.drawSnake(ctx, prevSnake, snake, alpha, !freeRoam && id === curr.viewerSnakeId, debugEnabled);
+      this.drawSnake(
+        ctx,
+        prevSnake,
+        snake,
+        alpha,
+        !freeRoam && id === curr.viewerSnakeId,
+        id === leaderId,
+        debugEnabled,
+        now
+      );
       if (debugEnabled) {
         const dbg = curr.debug.get(id);
         if (dbg) {
@@ -128,7 +232,7 @@ export class ArenaRenderer {
 
     ctx.restore();
 
-    this.drawMinimap(curr, debugEnabled, freeRoam);
+    this.drawMinimap(curr, debugEnabled, freeRoam, now);
   }
 
   private drawBackgroundGrid(
@@ -189,13 +293,80 @@ export class ArenaRenderer {
     ctx.globalAlpha = 1.0;
   }
 
+  private drawBigDropBeacon(
+    ctx: CanvasRenderingContext2D,
+    bx: number,
+    by: number,
+    now: number
+  ): void {
+    const phase = (now % 1400) / 1400;
+    const ringR = 28 + phase * 95;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, by, ringR, 0, TAU);
+    ctx.strokeStyle = `rgba(250, 204, 21, ${(1 - phase) * 0.65})`;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawMagnetPellets(ctx: CanvasRenderingContext2D, snap: Snapshot, now: number): void {
+    for (let i = this.magnetPellets.length - 1; i >= 0; i--) {
+      const m = this.magnetPellets[i];
+      const t = (now - m.bornAt) / m.durationMs;
+      if (t >= 1) {
+        this.magnetPellets.splice(i, 1);
+        continue;
+      }
+      const target = snap.snakes.get(m.targetSnakeId);
+      if (!target || target.segments.length < 2) {
+        this.magnetPellets.splice(i, 1);
+        continue;
+      }
+      const ease = t * t;
+      const px = lerp(m.startX, target.segments[0], ease);
+      const py = lerp(m.startY, target.segments[1], ease);
+      const r = m.radius * (1 - 0.55 * ease);
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1.2, r), 0, TAU);
+      ctx.fillStyle = m.color;
+      ctx.globalAlpha = 1 - ease * 0.7;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+  }
+
+  private drawParticles(ctx: CanvasRenderingContext2D, now: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      const age = now - p.bornAt;
+      if (age >= p.lifeMs) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      const t = age / p.lifeMs;
+      const dtSec = age / 1000;
+      const drag = 1 - t * 0.45;
+      const px = p.x + p.vx * dtSec * drag;
+      const py = p.y + p.vy * dtSec * drag;
+      ctx.beginPath();
+      ctx.arc(px, py, p.radius * (1 - t * 0.6), 0, TAU);
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = 1 - t;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1.0;
+  }
+
   private drawSnake(
     ctx: CanvasRenderingContext2D,
     prev: SnakeState | null,
     curr: SnakeState,
     alpha: number,
     isSelf: boolean,
-    debugEnabled: boolean
+    isLeader: boolean,
+    debugEnabled: boolean,
+    now: number
   ): void {
     const segCount = curr.segments.length / 2;
     if (segCount === 0) return;
@@ -261,6 +432,31 @@ export class ArenaRenderer {
     ctx.fillStyle = isSelf ? "#fde047" : "rgba(241, 245, 249, 0.88)";
     const badge = debugEnabled ? ` [${CONTROL_LABELS[curr.control]?.tag ?? "?"}]` : "";
     ctx.fillText(`${curr.name}${badge}`, hx, hy - curr.radius - 10);
+
+    // Golden crown above the #1 leaderboard leader's head.
+    if (isLeader) {
+      const bob = Math.sin(now * 0.006) * 2.2;
+      const cy = hy - curr.radius - 26 + bob;
+      ctx.save();
+      ctx.translate(hx, cy);
+      ctx.fillStyle = "#facc15";
+      ctx.strokeStyle = "#854d0e";
+      ctx.lineWidth = 1.4;
+      ctx.shadowColor = "rgba(250, 204, 21, 0.7)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(-9, 5);
+      ctx.lineTo(-10, -5);
+      ctx.lineTo(-4, 0);
+      ctx.lineTo(0, -8);
+      ctx.lineTo(4, 0);
+      ctx.lineTo(10, -5);
+      ctx.lineTo(9, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawDebugOverlay(
@@ -325,7 +521,12 @@ export class ArenaRenderer {
     ctx.restore();
   }
 
-  private drawMinimap(snapshot: Snapshot, debugEnabled: boolean, freeRoam: boolean): void {
+  private drawMinimap(
+    snapshot: Snapshot,
+    debugEnabled: boolean,
+    freeRoam: boolean,
+    now: number
+  ): void {
     const m = this.minimap;
     const ctx = this.minimapCtx;
     const size = m.width;
@@ -340,19 +541,40 @@ export class ArenaRenderer {
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
+    // Pulsing gold beacon on minimap when a big pellet cluster drops!
+    if (snapshot.bigDrop) {
+      const bx = half + snapshot.bigDrop.x * scale;
+      const by = half + snapshot.bigDrop.y * scale;
+      const pulse = (now % 900) / 900;
+      ctx.beginPath();
+      ctx.arc(bx, by, 3 + pulse * 10, 0, TAU);
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(1 - pulse) * 0.9})`;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.8, 0, TAU);
+      ctx.fillStyle = "#facc15";
+      ctx.fill();
+    }
+
+    const leaderId = snapshot.leaderboard.length > 0 ? snapshot.leaderboard[0].id : 0;
     for (const [id, snake] of snapshot.snakes) {
       if (snake.segments.length < 2) continue;
       const mx = half + snake.segments[0] * scale;
       const my = half + snake.segments[1] * scale;
       const isSelf = !freeRoam && id === snapshot.viewerSnakeId;
+      const isLeader = id === leaderId;
 
       ctx.beginPath();
-      ctx.arc(mx, my, isSelf ? 3.8 : 2.1, 0, TAU);
+      ctx.arc(mx, my, isSelf ? 3.8 : isLeader ? 3.1 : 2.1, 0, TAU);
       ctx.fillStyle = isSelf
         ? "#fde047"
-        : debugEnabled
-          ? CONTROL_LABELS[snake.control]?.color ?? "#94a3b8"
-          : "#94a3b8";
+        : isLeader
+          ? "#f59e0b"
+          : debugEnabled
+            ? CONTROL_LABELS[snake.control]?.color ?? "#94a3b8"
+            : "#94a3b8";
       ctx.fill();
     }
 

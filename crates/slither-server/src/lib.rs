@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod assets;
 pub mod config;
+pub mod highscores;
 pub mod mcp;
 pub mod onnx_bot;
 pub mod protocol;
@@ -33,6 +34,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agent/state/{snake_id}", get(agent::agent_state))
         .route("/api/agent/action", post(agent::agent_action))
         .route("/api/rl/stats", get(rl_stats))
+        .route("/api/highscores", get(highscores_handler))
         .route("/mcp", post(mcp::mcp_handler))
         .fallback(assets::static_handler)
         .with_state(state)
@@ -65,6 +67,11 @@ async fn rl_stats(State(state): State<Arc<AppState>>) -> Json<Value> {
         "onnx_model_version": model_ver,
         "training": training
     }))
+}
+
+async fn highscores_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let snap = state.highscores.lock().unwrap().snapshot();
+    Json(serde_json::to_value(snap).unwrap_or_else(|_| json!({})))
 }
 
 async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {

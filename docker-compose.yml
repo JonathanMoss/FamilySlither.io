@@ -12,12 +12,18 @@ services:
       MAX_PLAYERS: "${MAX_PLAYERS:-12}"
       MAX_MCP_AGENTS: "${MAX_MCP_AGENTS:-5}"
       ARENA_RADIUS: "${ARENA_RADIUS:-2000}"
+      TARGET_AMBIENT_PELLETS: "${TARGET_AMBIENT_PELLETS:-220}"
+      MAX_AMBIENT_PELLETS: "${MAX_AMBIENT_PELLETS:-380}"
+      AMBIENT_PELLET_SPAWN_RATE: "${AMBIENT_PELLET_SPAWN_RATE:-8.0}"
+      BIG_DROP_INTERVAL_SECS: "${BIG_DROP_INTERVAL_SECS:-8.0}"
+      HIGHSCORES_PATH: "${HIGHSCORES_PATH:-/data/highscores.json}"
       TICK_RATE_HZ: "${TICK_RATE_HZ:-30}"
       ONNX_MODEL_PATH: "${ONNX_MODEL_PATH:-/models/slither_ppo.onnx}"
       ONNX_BOTS: "${ONNX_BOTS:-6}"
       RUST_LOG: "${RUST_LOG:-slither_server=info}"
     volumes:
       - ./models:/models:ro
+      - ./data:/data
     restart: unless-stopped
     mem_limit: 256m
 

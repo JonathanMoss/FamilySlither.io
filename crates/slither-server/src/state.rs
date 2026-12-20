@@ -6,20 +6,34 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use slither_core::{
-    pick_unique_bot_name, ControlKind, DeathEvent, SnakeId, World, NEURAL_BOT_NAMES, NUM_RAYS,
+    pick_unique_bot_name, ControlKind, DeathEvent, DeathReason, SnakeId, World, NEURAL_BOT_NAMES,
+    NUM_RAYS,
 };
 use tokio::sync::{broadcast, RwLock};
 use tracing::{info, warn};
 
 use crate::config::ServerConfig;
+use crate::highscores::HighScores;
 use crate::onnx_bot::OnnxBotRunner;
 use crate::protocol::SnakeDebugInfo;
+
+/// Human-readable elimination event for the live kill feed & death particle bursts.
+#[derive(Debug, Clone)]
+pub struct KillFeedEvent {
+    pub victim_id: SnakeId,
+    pub victim_name: String,
+    pub killer_name: Option<String>,
+    pub final_mass: f32,
+    pub x: f32,
+    pub y: f32,
+}
 
 /// Tick notification broadcast to connected WebSocket tasks after every simulation tick.
 #[derive(Debug, Clone)]
 pub struct TickBroadcast {
     pub tick: u64,
     pub deaths: Vec<DeathEvent>,
+    pub kill_feed: Vec<KillFeedEvent>,
 }
 
 /// Lock-free runtime telemetry exposed via `/metrics` and MCP `get_telemetry`.
@@ -28,6 +42,7 @@ pub struct ServerMetrics {
     pub ticks_total: AtomicU64,
     pub last_tick_us: AtomicU64,
     pub ws_clients: AtomicUsize,
+    pub debug_clients: AtomicUsize,
     pub agent_sessions: AtomicUsize,
     pub onnx_bots_active: AtomicUsize,
     pub onnx_model_version: AtomicU64,
@@ -41,8 +56,10 @@ pub struct AppState {
     pub metrics: ServerMetrics,
     /// Maps `agent_token -> SnakeId` for authenticated REST/MCP steering.
     pub agent_tokens: Mutex<HashMap<String, SnakeId>>,
-    /// Latest per-snake debug overlay info (raycasts + NN outputs) for `?debug=1`.
+    /// Latest per-snake debug overlay info (raycasts + NN outputs) for `/training`.
     pub debug_overlay: RwLock<Vec<SnakeDebugInfo>>,
+    /// Persistent Family Hall of Fame records.
+    pub highscores: Mutex<HighScores>,
     /// Optional ONNX Runtime policy runner for `ControlKind::NeuralBot` snakes.
     pub onnx_runner: Mutex<Option<OnnxBotRunner>>,
     /// Last loaded modification timestamp of `config.onnx_model_path` for hot-reload.
@@ -101,6 +118,8 @@ impl AppState {
             metrics.onnx_model_version.store(1, Ordering::Relaxed);
         }
 
+        let highscores = HighScores::load(config.highscores_path.clone());
+
         Arc::new(Self {
             config,
             world: RwLock::new(world),
@@ -108,6 +127,7 @@ impl AppState {
             metrics,
             agent_tokens: Mutex::new(HashMap::new()),
             debug_overlay: RwLock::new(Vec::new()),
+            highscores: Mutex::new(highscores),
             onnx_runner: Mutex::new(onnx_runner),
             onnx_last_mtime: Mutex::new(initial_mtime),
             token_counter: AtomicU64::new(1),
@@ -128,6 +148,14 @@ impl AppState {
     pub fn validate_agent_token(&self, token: &str, snake_id: SnakeId) -> bool {
         let map = self.agent_tokens.lock().unwrap();
         map.get(token).copied() == Some(snake_id)
+    }
+
+    /// Removes `token` from the active agent session registry.
+    pub fn revoke_agent_token(&self, token: &str) {
+        let mut map = self.agent_tokens.lock().unwrap();
+        if map.remove(token).is_some() {
+            self.metrics.agent_sessions.store(map.len(), Ordering::Relaxed);
+        }
     }
 
     /// Formats Prometheus text exposition metrics.
@@ -348,31 +376,69 @@ pub fn spawn_game_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
                 }
             }
 
-            // 2. Step the core simulation world & compute debug raycasts.
-            let (tick_num, deaths, debug_entries) = {
+            // 2. Step the core simulation world & lazily compute debug raycasts only when needed.
+            let compute_debug = state.metrics.debug_clients.load(Ordering::Relaxed) > 0;
+            let (tick_num, deaths, kill_feed, debug_entries) = {
                 let mut world = state.world.write().await;
+                let name_map: HashMap<SnakeId, String> = world
+                    .snakes
+                    .iter()
+                    .map(|s| (s.id, s.name.clone()))
+                    .collect();
+
                 let events = world.tick();
 
-                let mut debug_entries = Vec::with_capacity(world.snakes.len());
-                for snake in &world.snakes {
-                    if !snake.alive {
-                        continue;
-                    }
-                    if let Some(obs) = world.observe_snake(snake.id) {
-                        let mut ray_dangers = [255u8; NUM_RAYS];
-                        for (i, slot) in ray_dangers.iter_mut().enumerate() {
-                            *slot = (obs.ray_danger(i).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let kill_feed: Vec<KillFeedEvent> = events
+                    .deaths
+                    .iter()
+                    .map(|d| {
+                        let victim_name = name_map
+                            .get(&d.victim_id)
+                            .cloned()
+                            .unwrap_or_else(|| "Unknown".to_string());
+                        let killer_name = match d.reason {
+                            DeathReason::SnakeCollision { killer_id } => {
+                                name_map.get(&killer_id).cloned()
+                            }
+                            DeathReason::ArenaBoundary => None,
+                        };
+                        KillFeedEvent {
+                            victim_id: d.victim_id,
+                            victim_name,
+                            killer_name,
+                            final_mass: d.final_mass,
+                            x: d.x,
+                            y: d.y,
                         }
-                        let nn_outputs = nn_debug_map.get(&snake.id).copied().unwrap_or([0.0; 3]);
-                        debug_entries.push(SnakeDebugInfo {
-                            snake_id: snake.id,
-                            target_angle: snake.target_angle,
-                            ray_dangers,
-                            nn_outputs,
-                        });
+                    })
+                    .collect();
+
+                let debug_entries = if compute_debug {
+                    let mut entries = Vec::with_capacity(world.snakes.len());
+                    for snake in &world.snakes {
+                        if !snake.alive {
+                            continue;
+                        }
+                        if let Some(obs) = world.observe_snake(snake.id) {
+                            let mut ray_dangers = [255u8; NUM_RAYS];
+                            for (i, slot) in ray_dangers.iter_mut().enumerate() {
+                                *slot = (obs.ray_danger(i).clamp(0.0, 1.0) * 255.0).round() as u8;
+                            }
+                            let nn_outputs =
+                                nn_debug_map.get(&snake.id).copied().unwrap_or([0.0; 3]);
+                            entries.push(SnakeDebugInfo {
+                                snake_id: snake.id,
+                                target_angle: snake.target_angle,
+                                ray_dangers,
+                                nn_outputs,
+                            });
+                        }
                     }
-                }
-                (world.tick, events.deaths, debug_entries)
+                    Some(entries)
+                } else {
+                    None
+                };
+                (world.tick, events.deaths, kill_feed, debug_entries)
             };
 
             // 3. Prune dead external agent tokens.
@@ -387,10 +453,10 @@ pub fn spawn_game_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
                     .store(tokens.len(), Ordering::Relaxed);
             }
 
-            // 4. Publish debug overlay and broadcast tick to WS tasks.
-            {
+            // 4. Publish debug overlay (only when debug viewers exist) and broadcast tick.
+            if let Some(entries) = debug_entries {
                 let mut overlay = state.debug_overlay.write().await;
-                *overlay = debug_entries;
+                *overlay = entries;
             }
 
             let elapsed_us = started.elapsed().as_micros() as u64;
@@ -400,6 +466,7 @@ pub fn spawn_game_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
             let _ = state.tick_tx.send(TickBroadcast {
                 tick: tick_num,
                 deaths,
+                kill_feed,
             });
         }
     })

@@ -11,6 +11,7 @@ export const S2C_WELCOME = 0x81;
 export const S2C_SNAPSHOT = 0x82;
 export const S2C_PONG = 0x83;
 export const S2C_DEATH = 0x84;
+export const S2C_KILL_FEED = 0x85;
 
 export const NUM_RAYS = 24;
 
@@ -51,6 +52,12 @@ export interface SnakeDebugState {
   nnOutputs: [number, number, number];
 }
 
+export interface BigDropPing {
+  x: number;
+  y: number;
+  ageTicks: number;
+}
+
 export interface Snapshot {
   receivedAt: number;
   tick: number;
@@ -62,13 +69,30 @@ export interface Snapshot {
   snakes: Map<number, SnakeState>;
   pellets: PelletState[];
   debug: Map<number, SnakeDebugState>;
+  bigDrop: BigDropPing | null;
 }
 
 export type ServerMessage =
   | { type: "welcome"; snakeId: number; arenaRadius: number; tickRateHz: number }
   | { type: "snapshot"; snapshot: Snapshot }
   | { type: "pong"; clientTimeMs: number; serverTick: number }
-  | { type: "death"; finalMass: number; kills: number; reason: number };
+  | {
+      type: "death";
+      finalMass: number;
+      kills: number;
+      reason: number;
+      peakRank: number;
+      survivedSecs: number;
+      killerName: string;
+    }
+  | {
+      type: "kill_feed";
+      victimMass: number;
+      x: number;
+      y: number;
+      killerName: string;
+      victimName: string;
+    };
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -144,11 +168,51 @@ export function decodeServerMessage(buffer: ArrayBuffer, now: number): ServerMes
   }
 
   if (opcode === S2C_DEATH && buffer.byteLength >= 10) {
+    const finalMass = dv.getFloat32(1, true);
+    const kills = dv.getUint32(5, true);
+    const reason = dv.getUint8(9);
+    let peakRank = 0;
+    let survivedSecs = 0;
+    let killerName = "";
+    if (buffer.byteLength >= 17) {
+      peakRank = dv.getUint16(10, true);
+      survivedSecs = dv.getUint32(12, true);
+      const nameLen = dv.getUint8(16);
+      if (17 + nameLen <= buffer.byteLength) {
+        killerName = textDecoder.decode(bytes.subarray(17, 17 + nameLen));
+      }
+    }
     return {
       type: "death",
-      finalMass: dv.getFloat32(1, true),
-      kills: dv.getUint32(5, true),
-      reason: dv.getUint8(9),
+      finalMass,
+      kills,
+      reason,
+      peakRank,
+      survivedSecs,
+      killerName,
+    };
+  }
+
+  if (opcode === S2C_KILL_FEED && buffer.byteLength >= 15) {
+    let off = 1;
+    const victimMass = dv.getFloat32(off, true);
+    off += 4;
+    const x = dv.getFloat32(off, true);
+    off += 4;
+    const y = dv.getFloat32(off, true);
+    off += 4;
+    const killerLen = dv.getUint8(off++);
+    const killerName = textDecoder.decode(bytes.subarray(off, off + killerLen));
+    off += killerLen;
+    const victimLen = dv.getUint8(off++);
+    const victimName = textDecoder.decode(bytes.subarray(off, off + victimLen));
+    return {
+      type: "kill_feed",
+      victimMass,
+      x,
+      y,
+      killerName,
+      victimName,
     };
   }
 
@@ -265,6 +329,19 @@ export function decodeServerMessage(buffer: ArrayBuffer, now: number): ServerMes
       }
     }
 
+    let bigDrop: BigDropPing | null = null;
+    if (off < buffer.byteLength) {
+      const hasDrop = dv.getUint8(off++);
+      if (hasDrop === 1 && off + 10 <= buffer.byteLength) {
+        const bx = dv.getFloat32(off, true);
+        off += 4;
+        const by = dv.getFloat32(off, true);
+        off += 4;
+        const ageTicks = dv.getUint16(off, true);
+        bigDrop = { x: bx, y: by, ageTicks };
+      }
+    }
+
     return {
       type: "snapshot",
       snapshot: {
@@ -278,6 +355,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, now: number): ServerMes
         snakes,
         pellets,
         debug,
+        bigDrop,
       },
     };
   }

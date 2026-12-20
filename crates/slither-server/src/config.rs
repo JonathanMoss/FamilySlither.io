@@ -14,6 +14,7 @@ pub struct ServerConfig {
     pub onnx_model_path: Option<PathBuf>,
     pub onnx_bots: usize,
     pub max_mcp_agents: usize,
+    pub highscores_path: Option<PathBuf>,
 }
 
 impl Default for ServerConfig {
@@ -26,6 +27,7 @@ impl Default for ServerConfig {
             onnx_model_path: None,
             onnx_bots: 0,
             max_mcp_agents: 5,
+            highscores_path: None,
         }
     }
 }
@@ -82,6 +84,31 @@ impl ServerConfig {
         if let Ok(v) = env::var("MAX_MCP_AGENTS") {
             if let Ok(n) = v.parse::<usize>() {
                 cfg.max_mcp_agents = n;
+            }
+        }
+        if let Ok(v) = env::var("TARGET_AMBIENT_PELLETS") {
+            if let Ok(n) = v.parse::<usize>() {
+                cfg.arena.target_ambient_pellets = n;
+            }
+        }
+        if let Ok(v) = env::var("MAX_AMBIENT_PELLETS") {
+            if let Ok(n) = v.parse::<usize>() {
+                cfg.arena.max_ambient_pellets = n;
+            }
+        }
+        if let Ok(v) = env::var("AMBIENT_PELLET_SPAWN_RATE") {
+            if let Ok(r) = v.parse::<f32>() {
+                cfg.arena.ambient_pellet_spawn_per_sec = r.clamp(0.0, 200.0);
+            }
+        }
+        if let Ok(v) = env::var("BIG_DROP_INTERVAL_SECS") {
+            if let Ok(s) = v.parse::<f32>() {
+                cfg.arena.big_drop_interval_secs = s.max(0.0);
+            }
+        }
+        if let Ok(path) = env::var("HIGHSCORES_PATH") {
+            if !path.trim().is_empty() {
+                cfg.highscores_path = Some(PathBuf::from(path));
             }
         }
 

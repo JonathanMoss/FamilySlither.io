@@ -132,6 +132,18 @@ pub async fn mcp_handler(
                         }
                     },
                     {
+                        "name": "leave_game",
+                        "description": "Cleanly disconnect and remove your AI-controlled snake from the arena.",
+                        "inputSchema": {
+                            "type": "object",
+                            "required": ["agent_token", "snake_id"],
+                            "properties": {
+                                "agent_token": { "type": "string" },
+                                "snake_id": { "type": "integer" }
+                            }
+                        }
+                    },
+                    {
                         "name": "get_telemetry",
                         "description": "Return server telemetry: tick count, tick duration, alive snakes, pellets, leaderboard, and active ONNX/WS counts.",
                         "inputSchema": {
@@ -235,6 +247,31 @@ async fn handle_tool_call(
             Json(tool_text_result(
                 id,
                 json!({ "accepted": accepted, "snake_id": sid }),
+            ))
+        }
+        "leave_game" => {
+            let Some(token) = args.get("agent_token").and_then(|v| v.as_str()) else {
+                return Json(JsonRpcResponse::err(id, -32602, "Missing 'agent_token'"));
+            };
+            let Some(snake_id) = args.get("snake_id").and_then(|v| v.as_u64()) else {
+                return Json(JsonRpcResponse::err(id, -32602, "Missing 'snake_id'"));
+            };
+            let sid = snake_id as SnakeId;
+            if !state.validate_agent_token(token, sid) {
+                return Json(JsonRpcResponse::err(
+                    id,
+                    -32001,
+                    "Unauthorized: invalid agent_token for snake_id",
+                ));
+            }
+            let mut world = state.world.write().await;
+            let removed = world.remove_snake(sid);
+            world.rebuild_spatial_grids();
+            drop(world);
+            state.revoke_agent_token(token);
+            Json(tool_text_result(
+                id,
+                json!({ "left": true, "removed": removed, "snake_id": sid }),
             ))
         }
         "get_telemetry" => {

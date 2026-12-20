@@ -2,6 +2,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
@@ -11,8 +12,8 @@ use slither_core::{ControlKind, DeathReason, InputAction, SnakeId};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::protocol::{
-    decode_client_message, encode_death, encode_pong, encode_snapshot, encode_welcome,
-    ClientMessage,
+    decode_client_message, encode_death_rich, encode_kill_feed, encode_pong, encode_snapshot,
+    encode_welcome, ClientMessage,
 };
 use crate::state::{evict_bot_if_full, AppState};
 
@@ -33,7 +34,25 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     let mut follow_snake_id: SnakeId = 0;
     let mut free_cam: (f32, f32) = (0.0, 0.0);
     let mut debug_enabled = false;
+    let mut debug_counted = false;
     let mut alive_notified = false;
+
+    // Per-run human stats for rich death recap & Family Hall of Fame
+    let mut player_name = String::new();
+    let mut joined_at: Option<Instant> = None;
+    let mut peak_rank: u16 = u16::MAX;
+    let mut peak_mass: f32 = 0.0;
+    let mut last_kills: u32 = 0;
+
+    let sync_debug_counter = |enabled: bool, counted: &mut bool| {
+        if enabled && !*counted {
+            state.metrics.debug_clients.fetch_add(1, Ordering::Relaxed);
+            *counted = true;
+        } else if !enabled && *counted {
+            state.metrics.debug_clients.fetch_sub(1, Ordering::Relaxed);
+            *counted = false;
+        }
+    };
 
     loop {
         tokio::select! {
@@ -44,6 +63,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                             match msg {
                                 ClientMessage::Join { name, skin_id, debug } => {
                                     debug_enabled = debug;
+                                    sync_debug_counter(debug_enabled, &mut debug_counted);
                                     spectating = false;
                                     follow_snake_id = 0;
                                     // If re-joining after death, remove previous snake if still present.
@@ -54,10 +74,16 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                     // Maintain max_players cap: when a human joins a full arena,
                                     // eliminate a bot as though it died (bursting into pellets).
                                     evict_bot_if_full(&mut world);
+                                    let join_name = name.clone();
                                     if let Some(new_id) = world.spawn_snake(name, skin_id, ControlKind::Human) {
                                         world.rebuild_spatial_grids();
                                         snake_id = Some(new_id);
                                         alive_notified = true;
+                                        player_name = join_name;
+                                        joined_at = Some(Instant::now());
+                                        peak_rank = world.snakes.len().max(1) as u16;
+                                        peak_mass = world.config.initial_mass;
+                                        last_kills = 0;
                                         let welcome = encode_welcome(
                                             new_id,
                                             world.config.arena_radius,
@@ -76,6 +102,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                     cam_y,
                                 } => {
                                     debug_enabled = debug;
+                                    sync_debug_counter(debug_enabled, &mut debug_counted);
                                     let was_spectating = spectating;
                                     spectating = true;
                                     follow_snake_id = target_id;
@@ -133,7 +160,21 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     continue;
                 }
 
-                // Send explicit Death frame if this client's snake died on this tick.
+                // Broadcast live kill-feed & death-burst events to client.
+                for kf in &broadcast.kill_feed {
+                    let frame = encode_kill_feed(
+                        kf.final_mass,
+                        kf.x,
+                        kf.y,
+                        kf.killer_name.as_deref().unwrap_or(""),
+                        &kf.victim_name,
+                    );
+                    if ws_tx.send(Message::Binary(frame.into())).await.is_err() {
+                        break;
+                    }
+                }
+
+                // Send explicit rich Death frame & record Hall of Fame if this client's snake died.
                 if let Some(viewer_id) = snake_id {
                     if alive_notified {
                         if let Some(death) = broadcast.deaths.iter().find(|d| d.victim_id == viewer_id) {
@@ -142,7 +183,31 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                 DeathReason::ArenaBoundary => 0,
                                 DeathReason::SnakeCollision { .. } => 1,
                             };
-                            let death_frame = encode_death(death.final_mass, 0, reason_code);
+                            let survived_secs = joined_at
+                                .map(|t| t.elapsed().as_secs() as u32)
+                                .unwrap_or(0);
+                            let killer_name = broadcast
+                                .kill_feed
+                                .iter()
+                                .find(|kf| kf.victim_id == viewer_id)
+                                .and_then(|kf| kf.killer_name.as_deref())
+                                .unwrap_or("");
+                            let best_mass = peak_mass.max(death.final_mass);
+                            let best_rank = if peak_rank == u16::MAX { 1 } else { peak_rank };
+                            state.highscores.lock().unwrap().record(
+                                &player_name,
+                                best_mass,
+                                last_kills,
+                                survived_secs,
+                            );
+                            let death_frame = encode_death_rich(
+                                death.final_mass,
+                                last_kills,
+                                reason_code,
+                                best_rank,
+                                survived_secs,
+                                killer_name,
+                            );
                             if ws_tx.send(Message::Binary(death_frame.into())).await.is_err() {
                                 break;
                             }
@@ -150,9 +215,25 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     }
                 }
 
-                // Encode and send binary StateSnapshot.
+                // Encode and send binary StateSnapshot (and update human peak stats while alive).
                 let snapshot = {
                     let world = state.world.read().await;
+                    if let Some(id) = snake_id {
+                        if alive_notified {
+                            if let Some(idx) = world.snakes.iter().position(|s| s.id == id) {
+                                let s = &world.snakes[idx];
+                                if s.mass > peak_mass {
+                                    peak_mass = s.mass;
+                                }
+                                last_kills = s.kills;
+                                let (rank0, _) = world.compute_rank(idx);
+                                let rank1 = (rank0 + 1) as u16;
+                                if rank1 < peak_rank {
+                                    peak_rank = rank1;
+                                }
+                            }
+                        }
+                    }
                     let (effective_viewer, cam_override) = if let Some(id) = snake_id {
                         (id, None)
                     } else if follow_snake_id == 0 {
@@ -192,8 +273,20 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         }
     }
 
-    // Clean up snake on disconnect.
+    // Clean up snake & debug counter on disconnect (and save Hall of Fame if alive >= 5s).
+    sync_debug_counter(false, &mut debug_counted);
     if let Some(id) = snake_id {
+        if alive_notified {
+            let survived_secs = joined_at.map(|t| t.elapsed().as_secs() as u32).unwrap_or(0);
+            if survived_secs >= 5 {
+                state.highscores.lock().unwrap().record(
+                    &player_name,
+                    peak_mass,
+                    last_kills,
+                    survived_secs,
+                );
+            }
+        }
         let mut world = state.world.write().await;
         world.remove_snake(id);
     }

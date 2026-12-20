@@ -16,6 +16,7 @@ pub const S2C_WELCOME: u8 = 0x81;
 pub const S2C_SNAPSHOT: u8 = 0x82;
 pub const S2C_PONG: u8 = 0x83;
 pub const S2C_DEATH: u8 = 0x84;
+pub const S2C_KILL_FEED: u8 = 0x85;
 
 /// Decoded client-to-server binary message.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,13 +173,46 @@ pub fn encode_pong(client_time_ms: u64, server_tick: u64) -> Vec<u8> {
     buf
 }
 
-/// Encodes `S2C_DEATH`.
-pub fn encode_death(final_mass: f32, kills: u32, reason_code: u8) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(10);
+/// Encodes `S2C_DEATH` with rich recap stats (peak rank, survival seconds, killer name).
+pub fn encode_death_rich(
+    final_mass: f32,
+    kills: u32,
+    reason_code: u8,
+    peak_rank: u16,
+    survived_secs: u32,
+    killer_name: &str,
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(20 + killer_name.len().min(64));
     buf.push(S2C_DEATH);
     buf.extend_from_slice(&final_mass.to_le_bytes());
     buf.extend_from_slice(&kills.to_le_bytes());
     buf.push(reason_code);
+    buf.extend_from_slice(&peak_rank.to_le_bytes());
+    buf.extend_from_slice(&survived_secs.to_le_bytes());
+    write_str_u8(&mut buf, killer_name);
+    buf
+}
+
+/// Encodes legacy `S2C_DEATH` (delegates to `encode_death_rich`).
+pub fn encode_death(final_mass: f32, kills: u32, reason_code: u8) -> Vec<u8> {
+    encode_death_rich(final_mass, kills, reason_code, 0, 0, "")
+}
+
+/// Encodes `S2C_KILL_FEED` for live kill-feed toasts and death particle bursts.
+pub fn encode_kill_feed(
+    victim_mass: f32,
+    x: f32,
+    y: f32,
+    killer_name: &str,
+    victim_name: &str,
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(16 + killer_name.len() + victim_name.len());
+    buf.push(S2C_KILL_FEED);
+    buf.extend_from_slice(&victim_mass.to_le_bytes());
+    buf.extend_from_slice(&x.to_le_bytes());
+    buf.extend_from_slice(&y.to_le_bytes());
+    write_str_u8(&mut buf, killer_name);
+    write_str_u8(&mut buf, victim_name);
     buf
 }
 
@@ -282,6 +316,21 @@ pub fn encode_snapshot(
         }
     } else {
         buf.extend_from_slice(&0u16.to_le_bytes());
+    }
+
+    // Recent random big pellet cluster drop ping (active for 180 ticks = 6s at 30 Hz)
+    if let Some((bx, by, drop_tick)) = world.last_big_drop {
+        let age = world.tick.saturating_sub(drop_tick);
+        if age <= 180 {
+            buf.push(1u8);
+            buf.extend_from_slice(&bx.to_le_bytes());
+            buf.extend_from_slice(&by.to_le_bytes());
+            buf.extend_from_slice(&(age as u16).to_le_bytes());
+        } else {
+            buf.push(0u8);
+        }
+    } else {
+        buf.push(0u8);
     }
 
     buf

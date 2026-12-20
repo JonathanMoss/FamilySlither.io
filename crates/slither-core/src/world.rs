@@ -23,6 +23,8 @@ pub struct DeathEvent {
     pub victim_id: SnakeId,
     pub reason: DeathReason,
     pub final_mass: f32,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// Summary of events produced by a single simulation tick.
@@ -44,6 +46,9 @@ pub struct World {
 
     pub segment_grid: SpatialGrid,
     pub pellet_grid: SpatialGrid,
+
+    /// Most recent random big pellet cluster drop `(x, y, tick)` for minimap pings.
+    pub last_big_drop: Option<(f32, f32, u64)>,
 
     next_snake_id: SnakeId,
     next_pellet_id: PelletId,
@@ -67,6 +72,7 @@ impl World {
             pellets: Vec::with_capacity(1024),
             segment_grid,
             pellet_grid,
+            last_big_drop: None,
             next_snake_id: 1,
             next_pellet_id: 1,
             ambient_pellet_count: 0,
@@ -94,6 +100,7 @@ impl World {
             pellets: Vec::with_capacity(256),
             segment_grid,
             pellet_grid,
+            last_big_drop: None,
             next_snake_id: 1,
             next_pellet_id: 1,
             ambient_pellet_count: 0,
@@ -516,6 +523,8 @@ impl World {
                     victim_id: victim.id,
                     reason,
                     final_mass: victim.mass,
+                    x: victim.head_x(),
+                    y: victim.head_y(),
                 });
 
                 if let DeathReason::SnakeCollision { killer_id } = reason {
@@ -670,6 +679,7 @@ impl World {
 
         let spawn_r = (self.config.arena_radius * 0.85).max(40.0);
         let (cx, cy) = self.rng.point_in_disk(spawn_r);
+        self.last_big_drop = Some((cx, cy, self.tick));
         let count = 3 + (self.rng.next_u64() % 3) as usize; // 3..=5 big orbs
         let color = self.rng.range_u8(16);
         let max_r = (self.config.arena_radius - 25.0).max(10.0);

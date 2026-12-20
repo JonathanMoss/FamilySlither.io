@@ -5,11 +5,14 @@ A high-performance, self-hosted multiplayer Slither.io arena built in **Rust**, 
 ## Features
 
 - **Authoritative Rust Simulation (`slither-core`)**: Fixed-timestep 30 Hz physics, immutable head-trail arc-length segment kinematics, spatial hash grids for $O(1)$ neighborhood queries, self-collision immunity, boost trails, length-scaled death drops that gradually fade and thin, random high-value big pellet clusters, and isolated safe spawning.
-- **Single-Binary Multiplayer Server (`slither-server`)**: Axum HTTP + compact little-endian binary WebSockets (`/ws`), embedded Vite frontend assets (`rust-embed`), native ONNX Runtime (`ort`) inference with live `.onnx` hot-reload, Prometheus metrics (`/metrics`), health endpoint (`/healthz`), and REST/MCP endpoints for external AI agents.
+- **Single-Binary Multiplayer Server (`slither-server`)**: Axum HTTP + compact little-endian binary WebSockets (`/ws`), embedded Vite frontend assets (`rust-embed`), native ONNX Runtime (`ort`) inference with live `.onnx` hot-reload, lazy debug raycast computation (zero raycast overhead when `/training` is closed), persistent **Family Hall of Fame** (`/api/highscores`), Prometheus metrics (`/metrics`), health endpoint (`/healthz`), and REST/MCP endpoints for external AI agents.
 - **Clean Player & Observer UI (`/`)**:
-  - Zero-clutter arena view with smooth 60 FPS interpolation, dynamic zoom, minimap, and clickable leaderboard.
+  - Zero-clutter 60 FPS arena with smooth interpolation, dynamic zoom, minimap with **pulsing gold big-drop pings**, golden **crown on the #1 leader**, **pellet magnet** pickup animation, **death particle bursts**, and a live **kill feed**.
+  - **Zero-asset Web Audio synth** (ascending eat-combo bloops, boost hum, kill chime, death thud) with a persistent mute toggle.
+  - **Mobile & tablet touch controls**: automatic virtual joystick + Boost button on touchscreens.
+  - **Family Hall of Fame & Rich Death Recap**: persistent top scores right on the join modal, plus killer name, peak rank, kills, and survival time on respawn.
   - **Observe mode**: watch live matches without playing, click any snake on the leaderboard to follow it, or switch to **Free Roam** (drag, WASD/Arrow keys, scroll-wheel zoom) to explore the arena freely. Click **Play** anytime to jump in.
-  - Automatic population balancing: maintains the configured arena cap (default `12` snakes: `6` heuristic bots + `6` RL bots); when a human joins a full arena, a bot is eliminated as though it died (bursting into pellets).
+  - Automatic population balancing: maintains the configured arena cap (default `12` snakes: `6` heuristic bots + `6` RL bots); when a human or MCP agent joins a full arena, a bot is eliminated as though it died (bursting into pellets).
 - **Training & Telemetry View (`/training`)**:
   - Dedicated observer dashboard showing 24-ray egocentric danger raycasts, target steering vectors, neural network `steer` / `boost%` readouts, `[ONNX]` / `[BOT]` badges, and a live **RL Training** progress & reward/mass sparkline panel.
 - **Vectorized RL Pipeline (`slither-py` + `rl/`)**:
@@ -71,6 +74,11 @@ Environment variables supported by `slither-server` and `docker-compose.yml`:
 | :--- | :--- | :--- |
 | `PORT` / `BIND_ADDR` | `8080` / `0.0.0.0:8080` | Server bind address |
 | `ARENA_RADIUS` | `2000` | Circular arena radius in world units |
+| `TARGET_AMBIENT_PELLETS` | `220` | Target ambient pellet count |
+| `MAX_AMBIENT_PELLETS` | `380` | Soft cap on ambient + lingered pellets |
+| `AMBIENT_PELLET_SPAWN_RATE` | `8.0` | Ambient pellets spawned per second |
+| `BIG_DROP_INTERVAL_SECS` | `8.0` | Seconds between random big pellet cluster drops (`0` disables) |
+| `HIGHSCORES_PATH` | `/data/highscores.json` | JSON file path for persistent Family Hall of Fame |
 | `MIN_BOTS` | `6` | Target number of built-in heuristic bots |
 | `ONNX_BOTS` | `6` | Target number of ONNX RL bots |
 | `MAX_PLAYERS` | `12` | Total snake cap (humans + bots + MCP agents) |
@@ -83,7 +91,7 @@ Environment variables supported by `slither-server` and `docker-compose.yml`:
 - `POST /api/agent/join` — Spawn an external agent snake (`name`, `skin_id`) and receive `snake_id` + `agent_token`.
 - `GET /api/agent/state/{snake_id}` — Compact JSON observation (threats, food clusters, wall distance, rank, heading).
 - `POST /api/agent/action` — Submit `{ agent_token, snake_id, target_angle, boost }`.
-- `POST /mcp` — JSON-RPC 2.0 Model Context Protocol endpoint (`join_game`, `get_state`, `set_action`, `get_telemetry`).
+- `POST /mcp` — JSON-RPC 2.0 Model Context Protocol endpoint (`join_game`, `observe_arena`, `steer_snake`, `leave_game`, `get_telemetry`). `observe_arena` provides full 24-ray egocentric scans + enemy head/heading/mass telemetry for 1:1 parity with ONNX bots.
 
 ## Project Layout
 

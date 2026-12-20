@@ -9,6 +9,7 @@ rl/.venv/
 .pytest_cache/
 models/*.pt
 models/rl_stats.json
+data/
 .env
 .env.*
 *.log

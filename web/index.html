@@ -10,14 +10,18 @@
   <body>
     <canvas id="arena-canvas" aria-label="Slither arena"></canvas>
 
-    <!-- Top-left HUD: Score, FPS, Ping, Debug indicator -->
+    <!-- Top-left HUD: Score, FPS, Ping, Mute, Debug indicator -->
     <aside id="hud" class="hud-panel" hidden>
       <div class="hud-row"><span>Length</span><strong id="hud-mass">30</strong></div>
       <div class="hud-row"><span>Rank</span><strong id="hud-rank">-</strong></div>
       <div class="hud-row"><span>FPS</span><strong id="hud-fps">60</strong></div>
       <div class="hud-row"><span>Ping</span><strong id="hud-ping">-- ms</strong></div>
+      <button id="mute-btn" type="button" class="mute-btn" aria-label="Toggle sound">🔊 Sound On</button>
       <div id="hud-debug-badge" class="debug-badge" hidden>DEBUG OVERLAY ON</div>
     </aside>
+
+    <!-- Top-center Live Kill Feed -->
+    <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
     <!-- Top-right Leaderboard -->
     <aside id="leaderboard" class="hud-panel" hidden>
@@ -55,6 +59,14 @@
     <!-- Bottom-right Minimap -->
     <canvas id="minimap-canvas" width="150" height="150" hidden aria-label="Arena minimap"></canvas>
 
+    <!-- Mobile / Tablet Touch Controls -->
+    <div id="touch-controls" class="touch-controls" hidden>
+      <div id="touch-joy" class="touch-joy" aria-label="Steering joystick">
+        <div id="touch-knob" class="touch-knob"></div>
+      </div>
+      <button id="touch-boost" type="button" class="touch-boost" aria-label="Boost">BOOST</button>
+    </div>
+
     <!-- Native Modal Dialog for Join / Respawn -->
     <dialog id="join-dialog" closedby="none" aria-labelledby="dialog-title">
       <h1 id="dialog-title">FamilySlither.io</h1>
@@ -82,6 +94,12 @@
           <button id="spectate-button" type="button" class="spectate-btn">Observe</button>
         </div>
       </form>
+
+      <section id="hall-of-fame" class="hof-panel" hidden>
+        <div class="hof-title">🏆 Family Hall of Fame</div>
+        <ol id="hof-list" class="hof-list"></ol>
+      </section>
+
       <p class="controls-hint">Move mouse to steer · Hold click or Space to boost · Observe to watch or freely explore</p>
     </dialog>
 
