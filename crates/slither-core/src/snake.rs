@@ -244,7 +244,7 @@ impl Snake {
         }
 
         // 2. Turn-rate-limited steering (slightly tighter turn rate when smaller, smoother when huge).
-        let size_turn_scale = (cfg.base_radius / self.radius).clamp(0.55, 1.0);
+        let size_turn_scale = (cfg.base_radius / self.radius).clamp(0.65, 1.0);
         let max_delta = cfg.max_turn_rate * size_turn_scale * dt;
         let diff = shortest_angle_diff(self.heading, self.target_angle);
         let clamped_diff = diff.clamp(-max_delta, max_delta);

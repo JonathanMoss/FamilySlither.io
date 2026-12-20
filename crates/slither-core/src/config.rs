@@ -84,7 +84,7 @@ impl Default for ArenaConfig {
 
             base_speed: 180.0,
             boost_speed: 330.0,
-            max_turn_rate: 4.5,
+            max_turn_rate: 6.5,
 
             initial_mass: 30.0,
             min_boost_mass: 18.0,
