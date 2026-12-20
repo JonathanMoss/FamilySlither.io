@@ -61,6 +61,16 @@ impl World {
     /// Creates a new deterministic `World` initialized with ambient pellets and
     /// `config.min_bots` heuristic bots.
     pub fn new(config: ArenaConfig, seed: u64) -> Self {
+        Self::new_with_starting_id(config, seed, 1)
+    }
+
+    /// Creates a new `World` whose `SnakeId` counter starts at `starting_snake_id`
+    /// so IDs remain strictly monotonic across arena resets.
+    pub fn new_with_starting_id(
+        config: ArenaConfig,
+        seed: u64,
+        starting_snake_id: SnakeId,
+    ) -> Self {
         let segment_grid = SpatialGrid::new(config.arena_radius, config.spatial_cell_size);
         let pellet_grid = SpatialGrid::new(config.arena_radius, config.spatial_cell_size);
 
@@ -73,7 +83,7 @@ impl World {
             segment_grid,
             pellet_grid,
             last_big_drop: None,
-            next_snake_id: 1,
+            next_snake_id: starting_snake_id.max(1),
             next_pellet_id: 1,
             ambient_pellet_count: 0,
             ambient_spawn_accum: 0.0,
@@ -84,6 +94,12 @@ impl World {
         world.ensure_min_bots();
         world.rebuild_spatial_grids();
         world
+    }
+
+    /// Returns the next `SnakeId` that will be assigned.
+    #[inline]
+    pub fn next_snake_id(&self) -> SnakeId {
+        self.next_snake_id
     }
 
     /// Creates a blank `World` without auto-spawning bots (useful for deterministic unit tests).

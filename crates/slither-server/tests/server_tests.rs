@@ -683,3 +683,89 @@ async fn first_human_join_resets_arena_while_second_human_preserves_match() {
 
     server_h.abort();
 }
+
+#[tokio::test]
+async fn two_humans_die_and_rejoin_never_collide_snake_ids_or_hijack_control() {
+    let mut cfg = ServerConfig::default();
+    cfg.arena.min_bots = 4;
+    cfg.arena.max_players = 6;
+    let state = AppState::new(cfg);
+
+    let app = build_router(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_h = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // Helper to extract snake_id from S2C_WELCOME frame.
+    fn parse_welcome_id(frame: &[u8]) -> u32 {
+        assert_eq!(frame[0], S2C_WELCOME);
+        u32::from_le_bytes(frame[1..5].try_into().unwrap())
+    }
+
+    // 1. Player 1 & Player 2 both join.
+    let (mut ws1, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    ws1.send(Message::Binary(encode_join("Son1", 0, false).into()))
+        .await
+        .unwrap();
+    let id1_first = parse_welcome_id(&ws1.next().await.unwrap().unwrap().into_data());
+
+    let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    ws2.send(Message::Binary(encode_join("Son2", 1, false).into()))
+        .await
+        .unwrap();
+    let id2_first = parse_welcome_id(&ws2.next().await.unwrap().unwrap().into_data());
+    assert_ne!(id1_first, id2_first);
+
+    // 2. Both players die (simulate removing both snakes as deaths).
+    {
+        let mut w = state.world.write().await;
+        w.kill_snake_as_death(id1_first);
+        w.kill_snake_as_death(id2_first);
+    }
+
+    // 3. Player 2 rejoins first (other_humans == 0 -> triggers arena reset!).
+    //    Previously, World::new() reset next_snake_id back to 1, giving Player 2
+    //    the EXACT same SnakeId as Player 1's old snake!
+    ws2.send(Message::Binary(encode_join("Son2", 1, false).into()))
+        .await
+        .unwrap();
+    let id2_second = parse_welcome_id(&ws2.next().await.unwrap().unwrap().into_data());
+    assert!(
+        id2_second > id1_first && id2_second > id2_first,
+        "SnakeId must remain strictly monotonic across arena resets (got {id2_second}, old were {id1_first}, {id2_first})"
+    );
+
+    // 4. Player 1 sends stale input while dead, then rejoins -> must NOT hijack or delete Player 2!
+    let p2_angle_before = {
+        let w = state.world.read().await;
+        w.get_snake(id2_second).unwrap().target_angle
+    };
+    ws1.send(Message::Binary(encode_input(1.2345, true).into()))
+        .await
+        .unwrap();
+    ws1.send(Message::Binary(encode_join("Son1", 0, false).into()))
+        .await
+        .unwrap();
+    let id1_second = parse_welcome_id(&ws1.next().await.unwrap().unwrap().into_data());
+
+    assert_ne!(id1_second, id2_second);
+    {
+        let w = state.world.read().await;
+        let p2 = w
+            .get_snake(id2_second)
+            .expect("Player 2 must still be alive after Player 1 rejoins");
+        assert!(
+            (p2.target_angle - p2_angle_before).abs() < 1e-4,
+            "Player 1 stale input must never steer Player 2"
+        );
+        assert!(w.get_snake(id1_second).is_some());
+    }
+
+    server_h.abort();
+}

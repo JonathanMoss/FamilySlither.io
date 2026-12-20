@@ -66,11 +66,14 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                     sync_debug_counter(debug_enabled, &mut debug_counted);
                                     spectating = false;
                                     follow_snake_id = 0;
-                                    // If re-joining after death, remove previous snake if still present.
+                                    // If re-joining while still alive, remove previous snake.
                                     let mut world = state.world.write().await;
                                     if let Some(old_id) = snake_id.take() {
-                                        world.remove_snake(old_id);
+                                        if alive_notified {
+                                            world.remove_snake(old_id);
+                                        }
                                     }
+                                    alive_notified = false;
                                     // If no other humans are currently in the arena, reset the
                                     // match fresh so the human starts on a level playing field.
                                     let other_humans = world
@@ -139,9 +142,11 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                     }
                                 }
                                 ClientMessage::Input { target_angle, boost } => {
-                                    if let Some(id) = snake_id {
-                                        let mut world = state.world.write().await;
-                                        world.set_input(id, InputAction::new(target_angle, boost));
+                                    if alive_notified {
+                                        if let Some(id) = snake_id {
+                                            let mut world = state.world.write().await;
+                                            world.set_input(id, InputAction::new(target_angle, boost));
+                                        }
                                     }
                                 }
                                 ClientMessage::Ping { client_time_ms } => {
@@ -189,6 +194,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                     if alive_notified {
                         if let Some(death) = broadcast.deaths.iter().find(|d| d.victim_id == viewer_id) {
                             alive_notified = false;
+                            snake_id = None;
                             let reason_code = match death.reason {
                                 DeathReason::ArenaBoundary => 0,
                                 DeathReason::SnakeCollision { .. } => 1,
@@ -223,6 +229,40 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                             }
                         }
                     }
+                }
+
+                // Fallback: if this client's snake vanished (e.g. client lagged past its death tick),
+                // immediately clear snake_id and notify death so the client never gets stuck.
+                if alive_notified {
+                    if let Some(id) = snake_id {
+                        let missing = {
+                            let world = state.world.read().await;
+                            world.get_snake(id).is_none()
+                        };
+                        if missing {
+                            alive_notified = false;
+                            snake_id = None;
+                            let survived_secs = joined_at
+                                .map(|t| t.elapsed().as_secs() as u32)
+                                .unwrap_or(0);
+                            let best_rank = if peak_rank == u16::MAX { 1 } else { peak_rank };
+                            let death_frame = encode_death_rich(
+                                peak_mass,
+                                last_kills,
+                                1,
+                                best_rank,
+                                survived_secs,
+                                "",
+                            );
+                            if ws_tx.send(Message::Binary(death_frame.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if snake_id.is_none() && !spectating {
+                    continue;
                 }
 
                 // Encode and send binary StateSnapshot (and update human peak stats while alive).

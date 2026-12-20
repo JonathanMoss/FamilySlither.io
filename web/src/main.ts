@@ -329,6 +329,7 @@ function ensureSocket(onReady: () => void): void {
       tickRateHz = msg.tickRateHz;
       playing = msg.snakeId !== 0;
       spectating = msg.snakeId === 0;
+      prevSnapshot = null;
       if (playing) {
         freeRoam = false;
       }

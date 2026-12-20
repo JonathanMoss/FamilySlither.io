@@ -201,9 +201,10 @@ impl AppState {
             .min_bots
             .min(bot_slots.saturating_sub(target_onnx));
 
+        let prev_next_id = world.next_snake_id();
         let mut fresh_cfg = self.config.arena.clone();
         fresh_cfg.min_bots = target_heur;
-        *world = World::new(fresh_cfg, next_seed);
+        *world = World::new_with_starting_id(fresh_cfg, next_seed, prev_next_id);
 
         let mut active_onnx = 0usize;
         if has_onnx {
