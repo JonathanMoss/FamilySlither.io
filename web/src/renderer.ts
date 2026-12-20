@@ -40,6 +40,7 @@ export class ArenaRenderer {
   private camX = 0;
   private camY = 0;
   private camZoom = 1.0;
+  private userZoomScale = 1.0;
   private particles: DeathParticle[] = [];
   private magnetPellets: MagnetPellet[] = [];
   private lastPelletMap = new Map<number, { x: number; y: number; radius: number; colorId: number }>();
@@ -136,7 +137,12 @@ export class ArenaRenderer {
   }
 
   adjustZoom(factor: number): void {
-    this.camZoom = Math.max(0.35, Math.min(1.25, this.camZoom * factor));
+    this.userZoomScale = Math.max(0.55, Math.min(1.45, this.userZoomScale * factor));
+    this.camZoom = Math.max(0.35, Math.min(1.45, this.camZoom * factor));
+  }
+
+  resetZoom(): void {
+    this.userZoomScale = 1.0;
   }
 
   constructor(
@@ -200,9 +206,10 @@ export class ArenaRenderer {
       this.camX = lerp(this.camX, targetX, 0.22);
       this.camY = lerp(this.camY, targetY, 0.22);
 
-      // Gentle dynamic zoom-out as the snake grows thicker.
-      const desiredZoom = Math.max(0.58, Math.min(1.05, 1.12 - (selfCurr.radius - 10) * 0.018));
-      this.camZoom = lerp(this.camZoom, desiredZoom, 0.06);
+      // Gentle dynamic zoom-out as the snake grows thicker, scaled by player's zoom preference.
+      const baseZoom = Math.max(0.58, Math.min(1.05, 1.12 - (selfCurr.radius - 10) * 0.018));
+      const desiredZoom = Math.max(0.35, Math.min(1.45, baseZoom * this.userZoomScale));
+      this.camZoom = lerp(this.camZoom, desiredZoom, 0.08);
     }
 
     this.drawBackgroundGrid(ctx, w, h, this.camX, this.camY, this.camZoom);

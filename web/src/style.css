@@ -485,6 +485,37 @@ dialog h1 {
   border-color: var(--accent);
 }
 
+.zoom-row {
+  margin-top: 6px;
+  display: grid;
+  grid-template-columns: 28px 1fr 28px;
+  align-items: center;
+  gap: 4px;
+  pointer-events: auto;
+}
+
+.zoom-label {
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.zoom-btn {
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: rgba(30, 41, 59, 0.85);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoom-btn:hover {
+  border-color: var(--accent);
+}
+
 /* Floating top-center Kill Feed */
 .kill-feed {
   position: fixed;

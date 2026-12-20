@@ -26,6 +26,8 @@ const hudFps = document.getElementById("hud-fps") as HTMLElement;
 const hudPing = document.getElementById("hud-ping") as HTMLElement;
 const hudDebugBadge = document.getElementById("hud-debug-badge") as HTMLElement;
 const muteBtn = document.getElementById("mute-btn") as HTMLButtonElement;
+const zoomOutBtn = document.getElementById("zoom-out-btn") as HTMLButtonElement;
+const zoomInBtn = document.getElementById("zoom-in-btn") as HTMLButtonElement;
 const killFeedEl = document.getElementById("kill-feed") as HTMLElement;
 
 const joinDialog = document.getElementById("join-dialog") as HTMLDialogElement;
@@ -68,6 +70,9 @@ muteBtn.addEventListener("click", () => {
   sound.toggleMute();
   syncMuteButton();
 });
+
+zoomOutBtn.addEventListener("click", () => renderer.adjustZoom(0.86));
+zoomInBtn.addEventListener("click", () => renderer.adjustZoom(1.16));
 
 // Training-only controls remain hidden on standard `/` page.
 if (isTrainingView) {
@@ -647,7 +652,7 @@ touchBoostBtn.addEventListener("pointercancel", releaseTouchBoost);
 arenaCanvas.addEventListener(
   "wheel",
   (e) => {
-    if (!spectating) return;
+    if (!spectating && !playing) return;
     e.preventDefault();
     const factor = e.deltaY > 0 ? 0.92 : 1.08;
     renderer.adjustZoom(factor);
@@ -667,11 +672,18 @@ const PAN_KEY_CODES = new Set([
 ]);
 
 window.addEventListener("keydown", (e) => {
+  if (joinDialog.open) return;
   if (e.code === "Space" && playing && !isBoosting) {
     e.preventDefault();
     isBoosting = true;
     sendCurrentInput(true);
-  } else if (spectating && !joinDialog.open && PAN_KEY_CODES.has(e.code)) {
+  } else if (e.key === "-" || e.key === "_") {
+    renderer.adjustZoom(0.88);
+  } else if (e.key === "=" || e.key === "+") {
+    renderer.adjustZoom(1.14);
+  } else if (e.key === "0") {
+    renderer.resetZoom();
+  } else if (spectating && PAN_KEY_CODES.has(e.code)) {
     e.preventDefault();
     panKeys.add(e.code);
     enterFreeRoam();

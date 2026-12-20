@@ -278,8 +278,8 @@ pub fn encode_snapshot(
         }
     }
 
-    // Pellets (viewport-culled within 1400 world units of camera)
-    let cull_r = 1400.0f32;
+    // Pellets (viewport-culled within 2000 world units of camera to support zoomed-out views)
+    let cull_r = 2000.0f32;
     let cull_r_sq = cull_r * cull_r;
     let visible_pellets: Vec<&Pellet> = world
         .pellets
