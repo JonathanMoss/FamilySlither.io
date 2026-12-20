@@ -20,13 +20,13 @@ from slither_env import SlitherVecEnv
 
 def train_ppo(
     num_envs: int = 32,
-    num_steps: int = 128,
+    num_steps: int = 256,
     total_timesteps: int = 100_000,
-    learning_rate: float = 3e-4,
-    gamma: float = 0.99,
+    learning_rate: float = 1.5e-4,
+    gamma: float = 0.995,
     gae_lambda: float = 0.95,
     clip_coef: float = 0.2,
-    ent_coef: float = 0.01,
+    ent_coef: float = 0.006,
     vf_coef: float = 0.5,
     update_epochs: int = 4,
     num_minibatches: int = 4,
@@ -34,9 +34,14 @@ def train_ppo(
     export_onnx: str | Path | None = None,
     checkpoint_every: int = 10,
     resume: bool = True,
-    selfplay_rivals: int = 3,
-    pool_size: int = 6,
-    pool_update_every: int = 25,
+    reset_optimizer: bool = False,
+    selfplay_rivals: int = 8,
+    min_bots: int = 3,
+    max_steps: int = 9000,
+    arena_radius: float = 2000.0,
+    target_pellets: int = 220,
+    pool_size: int = 8,
+    pool_update_every: int = 20,
 ) -> ActorCritic:
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -44,7 +49,10 @@ def train_ppo(
     env = SlitherVecEnv(
         num_envs=num_envs,
         seed=seed,
-        min_bots=5 if selfplay_rivals > 0 else 8,
+        max_steps=max_steps,
+        arena_radius=arena_radius,
+        min_bots=min_bots,
+        target_pellets=target_pellets,
         num_rivals=selfplay_rivals,
     )
     obs_dim = env.single_observation_space.shape[0]
@@ -76,7 +84,7 @@ def train_ppo(
     if resume and pt_path is not None and pt_path.exists():
         ckpt = torch.load(pt_path, map_location="cpu", weights_only=False)
         agent.load_state_dict(ckpt["model_state_dict"])
-        if "optimizer_state_dict" in ckpt:
+        if not reset_optimizer and "optimizer_state_dict" in ckpt:
             optimizer.load_state_dict(ckpt["optimizer_state_dict"])
         prior_steps = int(ckpt.get("cumulative_steps", 0))
         episodes_completed = int(ckpt.get("episodes_completed", 0))
@@ -84,7 +92,8 @@ def train_ppo(
         history = list(ckpt.get("history", []))[-80:]
         print(
             f"[resume] loaded {pt_path} (prior_steps={prior_steps:,}, "
-            f"checkpoint_v={checkpoint_version}, episodes={episodes_completed})",
+            f"checkpoint_v={checkpoint_version}, episodes={episodes_completed}, "
+            f"reset_optimizer={reset_optimizer})",
             flush=True,
         )
 
@@ -289,10 +298,11 @@ def train_ppo(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train a Slither.io PPO bot and export to ONNX")
     parser.add_argument("--num-envs", type=int, default=32)
-    parser.add_argument("--num-steps", type=int, default=128)
+    parser.add_argument("--num-steps", type=int, default=256)
     parser.add_argument("--total-timesteps", type=int, default=100_000)
-    parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--ent-coef", type=float, default=0.01)
+    parser.add_argument("--lr", type=float, default=1.5e-4)
+    parser.add_argument("--gamma", type=float, default=0.995)
+    parser.add_argument("--ent-coef", type=float, default=0.006)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--export-onnx", type=str, default="models/slither_ppo.onnx")
     parser.add_argument(
@@ -304,13 +314,42 @@ def main() -> None:
     parser.add_argument(
         "--selfplay-rivals",
         type=int,
-        default=3,
+        default=8,
         help="Number of self-play neural rivals per arena (0 disables self-play)",
+    )
+    parser.add_argument(
+        "--min-bots",
+        type=int,
+        default=3,
+        help="Number of heuristic bots per arena",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=9000,
+        help="Maximum ticks per episode (9000 = 5 minutes at 30 Hz)",
+    )
+    parser.add_argument(
+        "--arena-radius",
+        type=float,
+        default=2000.0,
+        help="Arena radius in world units",
+    )
+    parser.add_argument(
+        "--target-pellets",
+        type=int,
+        default=220,
+        help="Target ambient pellet count",
     )
     parser.add_argument(
         "--fresh",
         action="store_true",
         help="Start from random weights instead of resuming from an existing `.pt` checkpoint",
+    )
+    parser.add_argument(
+        "--reset-optimizer",
+        action="store_true",
+        help="Reset Adam optimizer state when resuming (recommended after changing reward shaping)",
     )
     args = parser.parse_args()
 
@@ -319,12 +358,18 @@ def main() -> None:
         num_steps=args.num_steps,
         total_timesteps=args.total_timesteps,
         learning_rate=args.lr,
+        gamma=args.gamma,
         ent_coef=args.ent_coef,
         seed=args.seed,
         export_onnx=args.export_onnx,
         checkpoint_every=args.checkpoint_every,
         resume=not args.fresh,
+        reset_optimizer=args.reset_optimizer,
         selfplay_rivals=args.selfplay_rivals,
+        min_bots=args.min_bots,
+        max_steps=args.max_steps,
+        arena_radius=args.arena_radius,
+        target_pellets=args.target_pellets,
     )
 
 

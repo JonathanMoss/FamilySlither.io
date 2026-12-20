@@ -157,11 +157,14 @@ impl EnvInstance {
                 .find(|d| d.victim_id == self.agent_id)
                 .map(|d| d.final_mass)
                 .unwrap_or(self.prev_mass);
+            // Mass-scaled death penalty: eliminates kamikaze dives into enemy bodies
+            // for freshly dropped pellets and makes protecting a big lead essential.
+            let death_penalty = -(25.0 + 0.15 * final_mass);
             let (obs, rival_obs) = self.reset_in_place(None);
             return StepOutcome {
                 obs,
                 rival_obs,
-                reward: -10.0,
+                reward: death_penalty,
                 terminated: true,
                 truncated: false,
                 final_mass,
@@ -174,9 +177,16 @@ impl EnvInstance {
             self.world.rebuild_spatial_grids();
         }
 
-        let (mass, kills, big_pellet_score) = {
-            let s = self.world.get_snake(self.agent_id).unwrap();
-            (s.mass, s.kills, s.eaten_big_pellet_score)
+        let (mass, kills, big_pellet_score, rank) = {
+            let idx = self
+                .world
+                .snakes
+                .iter()
+                .position(|s| s.id == self.agent_id)
+                .unwrap();
+            let s = &self.world.snakes[idx];
+            let (rank, _) = self.world.compute_rank(idx);
+            (s.mass, s.kills, s.eaten_big_pellet_score, rank)
         };
 
         let mass_delta = mass - self.prev_mass;
@@ -184,7 +194,6 @@ impl EnvInstance {
         self.prev_mass = mass;
         self.prev_kills = kills;
 
-        // Clean 3-signal reward:
         // 1. Non-self food (`value^1.4`) minus natural boost mass loss.
         let food_reward = big_pellet_score * 0.12;
         let drain_cost = if mass_delta < 0.0 {
@@ -207,8 +216,33 @@ impl EnvInstance {
             kill_reward = (kills_delta as f32) * 25.0;
         }
 
-        let reward = food_reward + drain_cost + kill_reward;
+        // 3. Top-3 leaderboard holding reward (once above starting mass).
+        let rank_reward = if mass > self.arena_cfg.initial_mass + 5.0 {
+            match rank {
+                0 => 0.05,
+                1 => 0.03,
+                2 => 0.015,
+                _ => 0.0,
+            }
+        } else {
+            0.0
+        };
+
         let truncated = self.step_count >= self.max_steps;
+
+        // 4. Full-match no-death completion bonus (extra for finishing Top 3).
+        let survival_bonus = if truncated {
+            match rank {
+                0 => 80.0,
+                1 => 55.0,
+                2 => 35.0,
+                _ => 20.0,
+            }
+        } else {
+            0.0
+        };
+
+        let reward = food_reward + drain_cost + kill_reward + rank_reward + survival_bonus;
 
         let (obs, rival_obs) = if truncated {
             self.reset_in_place(None)
@@ -243,7 +277,7 @@ pub struct NativeSlitherVecEnv {
 impl NativeSlitherVecEnv {
     /// Creates `num_envs` parallel headless arenas (optionally with `num_rivals` self-play slots each).
     #[new]
-    #[pyo3(signature = (num_envs=16, seed=42, max_steps=1800, arena_radius=1200.0, min_bots=5, target_pellets=120, num_rivals=0))]
+    #[pyo3(signature = (num_envs=16, seed=42, max_steps=9000, arena_radius=2000.0, min_bots=3, target_pellets=220, num_rivals=0))]
     fn new(
         num_envs: usize,
         seed: u64,
@@ -259,9 +293,10 @@ impl NativeSlitherVecEnv {
         let cfg = ArenaConfig {
             arena_radius,
             min_bots,
-            max_players: min_bots + num_rivals + 4,
+            max_players: min_bots + num_rivals + 1,
             target_ambient_pellets: target_pellets,
-            ambient_pellet_spawn_per_sec: 10.0,
+            max_ambient_pellets: (target_pellets * 17 / 10).max(target_pellets + 80),
+            ambient_pellet_spawn_per_sec: 8.0,
             ..ArenaConfig::default()
         };
 

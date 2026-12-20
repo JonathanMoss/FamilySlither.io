@@ -27,10 +27,10 @@ class SlitherVecEnv(VectorEnv):
         self,
         num_envs: int = 16,
         seed: int = 42,
-        max_steps: int = 1800,
-        arena_radius: float = 1200.0,
-        min_bots: int = 5,
-        target_pellets: int = 120,
+        max_steps: int = 9000,
+        arena_radius: float = 2000.0,
+        min_bots: int = 3,
+        target_pellets: int = 220,
         num_rivals: int = 0,
     ) -> None:
         self._native = slither_py.NativeSlitherVecEnv(
