@@ -263,7 +263,8 @@ pub fn encode_snapshot(
         buf.extend_from_slice(&s.id.to_le_bytes());
         buf.push(s.control as u8);
         buf.push(s.skin_id);
-        buf.push(u8::from(s.is_boosting));
+        let flags = u8::from(s.is_boosting) | (u8::from(s.spawn_shield_secs > 0.0) << 1);
+        buf.push(flags);
         buf.extend_from_slice(&s.heading.to_le_bytes());
         buf.extend_from_slice(&s.target_angle.to_le_bytes());
         buf.extend_from_slice(&s.radius.to_le_bytes());

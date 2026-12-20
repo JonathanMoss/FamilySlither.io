@@ -467,6 +467,41 @@ dialog h1 {
 }
 
 /* Mute toggle inside HUD */
+.boost-meter-wrap {
+  margin-top: 6px;
+}
+
+.boost-meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+
+.boost-meter-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.boost-meter-bar {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #facc15);
+  transition: width 0.1s linear;
+}
+
+.boost-meter-bar.is-low {
+  background: #f43f5e;
+}
+
+.boost-meter-bar.is-boosting {
+  background: linear-gradient(90deg, #facc15, #fb923c);
+}
+
 .mute-btn {
   margin-top: 6px;
   width: 100%;

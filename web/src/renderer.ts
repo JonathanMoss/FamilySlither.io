@@ -125,6 +125,15 @@ export class ArenaRenderer {
     return { x: this.camX, y: this.camY, zoom: this.camZoom };
   }
 
+  screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return {
+      x: this.camX + (clientX - w / 2) / this.camZoom,
+      y: this.camY + (clientY - h / 2) / this.camZoom,
+    };
+  }
+
   panCamera(dxWorld: number, dyWorld: number, arenaRadius: number): void {
     this.camX += dxWorld;
     this.camY += dyWorld;
@@ -394,6 +403,9 @@ export class ArenaRenderer {
 
     // Draw body from tail to head so the head overlaps cleanly.
     ctx.save();
+    if (curr.isShielded) {
+      ctx.globalAlpha = 0.72 + 0.18 * Math.sin(now * 0.015);
+    }
     if (curr.isBoosting) {
       ctx.shadowColor = skin.glow;
       ctx.shadowBlur = 18;
@@ -417,11 +429,23 @@ export class ArenaRenderer {
     }
     ctx.restore();
 
-    // Draw eyes on head.
+    // Pulsing spawn invulnerability halo around head when shielded.
     const hx =
       prev && prevCount > 0 ? lerp(prev.segments[0], curr.segments[0], alpha) : curr.segments[0];
     const hy =
       prev && prevCount > 0 ? lerp(prev.segments[1], curr.segments[1], alpha) : curr.segments[1];
+    if (curr.isShielded) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.014);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(hx, hy, curr.radius + 7 + pulse * 4, 0, TAU);
+      ctx.strokeStyle = `rgba(125, 211, 252, ${0.55 + 0.35 * pulse})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw eyes on head.
     const heading = prev ? lerpAngle(prev.heading, curr.heading, alpha) : curr.heading;
 
     const eyeFwd = curr.radius * 0.42;

@@ -125,7 +125,11 @@ impl World {
 
         let (x, y) = self.find_safe_spawn_point();
         let heading = self.rng.range_f32(-std::f32::consts::PI, std::f32::consts::PI);
-        Some(self.spawn_snake_at(name, skin_id, control, x, y, heading))
+        let id = self.spawn_snake_at(name, skin_id, control, x, y, heading);
+        if let Some(s) = self.get_snake_mut(id) {
+            s.spawn_shield_secs = 2.5;
+        }
+        Some(id)
     }
 
     /// Spawns a snake at an explicit `(x, y, heading)` (useful for tests & scripted scenarios).
@@ -519,12 +523,18 @@ impl World {
                 continue;
             }
 
-            // 5b. Head-to-enemy-body collision check (self-collision disabled).
+            // 5b. Head-to-enemy-body collision check (self-collision & spawn-shielded snakes immune).
+            if snake.spawn_shield_secs > 0.0 {
+                continue;
+            }
             let owner_self = snake_idx as u32;
             let mut killer_idx: Option<usize> = None;
             self.segment_grid
                 .query_aabb_until(hx, hy, hr + max_r, |entry| {
                     if entry.owner_idx == owner_self {
+                        return false;
+                    }
+                    if self.snakes[entry.owner_idx as usize].spawn_shield_secs > 0.0 {
                         return false;
                     }
                     let dx = entry.x - hx;

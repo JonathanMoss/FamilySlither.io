@@ -28,6 +28,9 @@ const hudDebugBadge = document.getElementById("hud-debug-badge") as HTMLElement;
 const muteBtn = document.getElementById("mute-btn") as HTMLButtonElement;
 const zoomOutBtn = document.getElementById("zoom-out-btn") as HTMLButtonElement;
 const zoomInBtn = document.getElementById("zoom-in-btn") as HTMLButtonElement;
+const boostMeterWrap = document.getElementById("boost-meter-wrap") as HTMLElement;
+const boostMeterBar = document.getElementById("boost-meter-bar") as HTMLElement;
+const boostMeterText = document.getElementById("boost-meter-text") as HTMLElement;
 const killFeedEl = document.getElementById("kill-feed") as HTMLElement;
 
 const joinDialog = document.getElementById("join-dialog") as HTMLDialogElement;
@@ -95,18 +98,37 @@ syncDebugBadge();
 const renderer = new ArenaRenderer(arenaCanvas, minimapCanvas);
 window.addEventListener("resize", () => renderer.resize());
 
-// Build skin swatches
+// Load saved nickname & skin from localStorage
+const NAME_KEY = "family-slither-name";
+const SKIN_KEY = "family-slither-skin";
 let selectedSkin = 0;
+try {
+  const savedName = window.localStorage.getItem(NAME_KEY);
+  if (savedName) nicknameInput.value = savedName.slice(0, 24);
+  const savedSkin = Number(window.localStorage.getItem(SKIN_KEY));
+  if (Number.isInteger(savedSkin) && savedSkin >= 0 && savedSkin < SNAKE_SKINS.length) {
+    selectedSkin = savedSkin;
+  }
+} catch {
+  // Ignore storage errors
+}
+
+// Build skin swatches
 SNAKE_SKINS.forEach((skin, idx) => {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "skin-swatch";
   btn.title = skin.name;
   btn.setAttribute("aria-label", skin.name);
-  btn.setAttribute("aria-pressed", idx === 0 ? "true" : "false");
+  btn.setAttribute("aria-pressed", idx === selectedSkin ? "true" : "false");
   btn.style.background = `linear-gradient(135deg, ${skin.colors[0]}, ${skin.colors[1]})`;
   btn.addEventListener("click", () => {
     selectedSkin = idx;
+    try {
+      window.localStorage.setItem(SKIN_KEY, String(idx));
+    } catch {
+      // Ignore storage errors
+    }
     for (const child of skinPicker.children) {
       child.setAttribute("aria-pressed", "false");
     }
@@ -195,10 +217,13 @@ function syncTouchUi(): void {
   touchControls.hidden = !(playing && isTouchDevice);
 }
 
-// Free-roam panning state
+// Free-roam panning & click-to-follow state
 let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
 let dragLastX = 0;
 let dragLastY = 0;
+let dragMoved = false;
 const panKeys = new Set<string>();
 
 function syncSpectateUi(): void {
@@ -312,6 +337,7 @@ function ensureSocket(onReady: () => void): void {
       leaderboardEl.classList.toggle("spectating", spectating);
       minimapCanvas.hidden = false;
       spectateBar.hidden = !spectating;
+      boostMeterWrap.hidden = !playing;
       syncSpectateUi();
       if (joinDialog.open) joinDialog.close();
     } else if (msg.type === "snapshot") {
@@ -379,6 +405,12 @@ function ensureSocket(onReady: () => void): void {
 
 function connectAndJoin(name: string, skinId: number): void {
   myPlayerName = name;
+  try {
+    window.localStorage.setItem(NAME_KEY, name);
+    window.localStorage.setItem(SKIN_KEY, String(skinId));
+  } catch {
+    // Ignore storage errors
+  }
   freeRoam = false;
   sound.unlock();
   const allowDebug = isTrainingView && debugEnabled;
@@ -447,6 +479,13 @@ function updateHudAndLeaderboard(snap: Snapshot): void {
     hudMass.textContent = String(Math.round(followed.mass));
     if (playing) {
       sound.setBoostHum(followed.isBoosting);
+      const reserve = Math.max(0, followed.mass - 18.0);
+      const pct = Math.min(100, Math.round((reserve / 60.0) * 100));
+      boostMeterBar.style.width = `${pct}%`;
+      boostMeterBar.classList.toggle("is-low", reserve < 4.0);
+      boostMeterBar.classList.toggle("is-boosting", followed.isBoosting);
+      boostMeterText.textContent =
+        reserve < 1.0 ? "Empty" : followed.isBoosting ? "Active!" : `${Math.round(reserve)}`;
     }
     if (spectating) {
       const meta = CONTROL_LABELS[followed.control];
@@ -536,7 +575,10 @@ arenaCanvas.addEventListener("pointermove", (e) => {
     const dy = e.clientY - dragLastY;
     dragLastX = e.clientX;
     dragLastY = e.clientY;
-    if (Math.abs(dx) > 0 || Math.abs(dy) > 0) {
+    if (Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) > 6) {
+      dragMoved = true;
+    }
+    if (dragMoved && (Math.abs(dx) > 0 || Math.abs(dy) > 0)) {
       enterFreeRoam();
       const cam = renderer.getCamera();
       const radius = currSnapshot?.arenaRadius ?? 2000;
@@ -560,6 +602,9 @@ arenaCanvas.addEventListener("pointerdown", (e) => {
   }
   if (spectating) {
     isDragging = true;
+    dragMoved = false;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
     dragLastX = e.clientX;
     dragLastY = e.clientY;
     arenaCanvas.setPointerCapture(e.pointerId);
@@ -575,11 +620,36 @@ arenaCanvas.addEventListener("pointerdown", (e) => {
   sendCurrentInput(true);
 });
 
-window.addEventListener("pointerup", () => {
+window.addEventListener("pointerup", (e) => {
   if (isDragging) {
+    const wasClick = !dragMoved;
     isDragging = false;
     syncSpectateUi();
-    syncFreeRoamCamera(true);
+    if (wasClick && spectating && currSnapshot) {
+      // Click-to-follow: hit-test snakes in the arena under the clicked world point
+      const pt = renderer.screenToWorld(e.clientX, e.clientY);
+      let hitId = 0;
+      let bestDistSq = Infinity;
+      for (const [sid, s] of currSnapshot.snakes) {
+        const hitR = s.radius + 16;
+        const hitR2 = hitR * hitR;
+        const segCount = s.segments.length / 2;
+        for (let i = 0; i < segCount; i++) {
+          const dx = s.segments[i * 2] - pt.x;
+          const dy = s.segments[i * 2 + 1] - pt.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 <= hitR2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            hitId = sid;
+          }
+        }
+      }
+      if (hitId !== 0) {
+        connectAndSpectate(hitId);
+      }
+    } else {
+      syncFreeRoamCamera(true);
+    }
   }
   if (isBoosting && !touchBoostBtn.classList.contains("is-pressed")) {
     isBoosting = false;

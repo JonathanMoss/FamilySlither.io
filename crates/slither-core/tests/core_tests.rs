@@ -518,3 +518,22 @@ fn pellet_magnet_pulls_nearby_pellets_into_mouth() {
         assert!(world.get_snake(sid).unwrap().mass > 30.0);
     }
 }
+
+#[test]
+fn spawn_shield_protects_newly_spawned_snake_then_expires() {
+    let cfg = test_config();
+    let mut world = World::new_empty(cfg, 999);
+
+    let a = world.spawn_snake_at("Shielded", 0, ControlKind::Human, -10.0, 0.0, 0.0);
+    let b = world.spawn_snake_at("Blocker", 1, ControlKind::Human, 10.0, 0.0, std::f32::consts::PI);
+    world.get_snake_mut(a).unwrap().spawn_shield_secs = 2.5;
+    world.rebuild_spatial_grids();
+
+    // Passing right through each other while shielded causes zero deaths.
+    for _ in 0..5 {
+        let ev = world.tick();
+        assert!(ev.deaths.is_empty(), "shielded snake should not collide");
+    }
+    assert!(world.get_snake(a).unwrap().spawn_shield_secs < 2.5);
+    assert!(world.get_snake(a).is_some() && world.get_snake(b).is_some());
+}

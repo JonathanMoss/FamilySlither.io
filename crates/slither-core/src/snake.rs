@@ -74,6 +74,8 @@ pub struct Snake {
     pub kills: u32,
     /// Whether the snake is currently alive.
     pub alive: bool,
+    /// Remaining spawn invulnerability time in seconds (`> 0.0` = shielded from snake collisions).
+    pub spawn_shield_secs: f32,
 
     /// Per-tick nutritional breakdown by pellet source (reset every `World::tick()`).
     pub eaten_ambient_mass: f32,
@@ -149,6 +151,7 @@ impl Snake {
             score: mass,
             kills: 0,
             alive: true,
+            spawn_shield_secs: 0.0,
             eaten_ambient_mass: 0.0,
             eaten_enemy_trail_mass: 0.0,
             eaten_death_drop_mass: 0.0,
@@ -224,6 +227,9 @@ impl Snake {
     pub fn step(&mut self, cfg: &ArenaConfig, dt: f32) -> u32 {
         if !self.alive {
             return 0;
+        }
+        if self.spawn_shield_secs > 0.0 {
+            self.spawn_shield_secs = (self.spawn_shield_secs - dt).max(0.0);
         }
 
         // 1. Boost resolution & mass drain.

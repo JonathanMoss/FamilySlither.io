@@ -27,6 +27,7 @@ export interface SnakeState {
   control: number;
   skinId: number;
   isBoosting: boolean;
+  isShielded: boolean;
   heading: number;
   targetAngle: number;
   radius: number;
@@ -251,7 +252,9 @@ export function decodeServerMessage(buffer: ArrayBuffer, now: number): ServerMes
       off += 4;
       const control = dv.getUint8(off++);
       const skinId = dv.getUint8(off++);
-      const isBoosting = dv.getUint8(off++) !== 0;
+      const flags = dv.getUint8(off++);
+      const isBoosting = (flags & 0x01) !== 0;
+      const isShielded = (flags & 0x02) !== 0;
       const heading = dv.getFloat32(off, true);
       off += 4;
       const targetAngle = dv.getFloat32(off, true);
@@ -277,6 +280,7 @@ export function decodeServerMessage(buffer: ArrayBuffer, now: number): ServerMes
         control,
         skinId,
         isBoosting,
+        isShielded,
         heading,
         targetAngle,
         radius,
