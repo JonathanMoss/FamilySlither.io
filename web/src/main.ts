@@ -19,6 +19,7 @@ const minimapCanvas = document.getElementById("minimap-canvas") as HTMLCanvasEle
 const hudEl = document.getElementById("hud") as HTMLElement;
 const leaderboardEl = document.getElementById("leaderboard") as HTMLElement;
 const leaderboardList = document.getElementById("leaderboard-list") as HTMLOListElement;
+const lbTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".lb-tab"));
 const hudMass = document.getElementById("hud-mass") as HTMLElement;
 const hudRank = document.getElementById("hud-rank") as HTMLElement;
 const hudFps = document.getElementById("hud-fps") as HTMLElement;
@@ -121,7 +122,61 @@ let spectating = false;
 let freeRoam = false;
 let followSnakeId = SPECTATE_AUTO_FOLLOW;
 let myPlayerName = "";
-let lastKnownMass = 0;
+let activeLbTab: "current" | "rank" | "length" = "current";
+
+interface SessionLbEntry {
+  name: string;
+  control: number;
+  rank_points: number;
+  total_length: number;
+}
+let sessionLbHistory: { by_rank: SessionLbEntry[]; by_length: SessionLbEntry[] } = {
+  by_rank: [],
+  by_length: [],
+};
+
+lbTabButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = (btn.dataset.lbTab as "current" | "rank" | "length") || "current";
+    activeLbTab = tab;
+    lbTabButtons.forEach((b) => {
+      const isActive = b === btn;
+      b.classList.toggle("is-active", isActive);
+      b.setAttribute("aria-selected", isActive ? "true" : "false");
+    });
+    if (tab !== "current") {
+      void pollLeaderboardHistory();
+    }
+    if (currSnapshot) {
+      updateHudAndLeaderboard(currSnapshot);
+    }
+  });
+});
+
+async function pollLeaderboardHistory(): Promise<void> {
+  try {
+    const res = await fetch("/api/leaderboard/history");
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      by_rank?: SessionLbEntry[];
+      by_length?: SessionLbEntry[];
+    };
+    sessionLbHistory = {
+      by_rank: data.by_rank ?? [],
+      by_length: data.by_length ?? [],
+    };
+    if (currSnapshot && activeLbTab !== "current") {
+      updateHudAndLeaderboard(currSnapshot);
+    }
+  } catch {
+    // Ignore transient errors
+  }
+}
+window.setInterval(() => {
+  if (!leaderboardEl.hidden && activeLbTab !== "current") {
+    void pollLeaderboardHistory();
+  }
+}, 2000);
 
 let targetAngle = 0;
 let isBoosting = false;
@@ -244,7 +299,6 @@ function ensureSocket(onReady: () => void): void {
       tickRateHz = msg.tickRateHz;
       playing = msg.snakeId !== 0;
       spectating = msg.snakeId === 0;
-      lastKnownMass = 0;
       if (playing) {
         freeRoam = false;
       }
@@ -258,7 +312,14 @@ function ensureSocket(onReady: () => void): void {
     } else if (msg.type === "snapshot") {
       prevSnapshot = currSnapshot;
       currSnapshot = msg.snapshot;
-      renderer.onSnapshotReceived(currSnapshot, now);
+      const eat = renderer.onSnapshotReceived(
+        currSnapshot,
+        now,
+        playing ? currSnapshot.viewerSnakeId : 0
+      );
+      if (eat.ateSelf) {
+        sound.playEat(eat.ateBig);
+      }
       updateHudAndLeaderboard(currSnapshot);
     } else if (msg.type === "kill_feed") {
       renderer.spawnDeathBurst(msg.x, msg.y, msg.victimMass);
@@ -380,18 +441,15 @@ function updateHudAndLeaderboard(snap: Snapshot): void {
   if (followed) {
     hudMass.textContent = String(Math.round(followed.mass));
     if (playing) {
-      if (lastKnownMass > 0 && followed.mass > lastKnownMass + 0.5) {
-        sound.playEat(followed.mass - lastKnownMass >= 5.0);
-      }
-      lastKnownMass = followed.mass;
       sound.setBoostHum(followed.isBoosting);
     }
     if (spectating) {
+      const meta = CONTROL_LABELS[followed.control];
+      const icon = meta?.icon ?? "🤖";
       if (isTrainingView) {
-        const tag = CONTROL_LABELS[followed.control]?.tag ?? "BOT";
-        specName.textContent = `${followed.name} [${tag}]`;
+        specName.textContent = `${icon} ${followed.name} [${meta?.tag ?? "BOT"}]`;
       } else {
-        specName.textContent = followed.name;
+        specName.textContent = `${icon} ${followed.name}`;
       }
     }
   } else if (spectating) {
@@ -400,31 +458,61 @@ function updateHudAndLeaderboard(snap: Snapshot): void {
   }
 
   let rankText = `- / ${snap.totalSnakes}`;
-  leaderboardList.textContent = "";
   snap.leaderboard.forEach((entry, idx) => {
-    const isFocused = !freeRoam && entry.id === snap.viewerSnakeId;
-    if (isFocused) {
+    if (!freeRoam && entry.id === snap.viewerSnakeId) {
       rankText = `${idx + 1} / ${snap.totalSnakes}`;
     }
-    const li = document.createElement("li");
-    if (isFocused) li.className = "is-self";
-
-    const nameSpan = document.createElement("span");
-    nameSpan.className = "lb-name";
-    nameSpan.textContent = idx === 0 ? `👑 ${entry.name}` : entry.name;
-
-    const massSpan = document.createElement("span");
-    massSpan.className = "lb-mass";
-    massSpan.textContent = String(Math.round(entry.mass));
-
-    li.append(nameSpan, massSpan);
-    if (spectating) {
-      li.title = `Focus ${entry.name}`;
-      li.addEventListener("click", () => connectAndSpectate(entry.id));
-    }
-    leaderboardList.appendChild(li);
   });
   hudRank.textContent = rankText;
+
+  leaderboardList.textContent = "";
+  if (activeLbTab === "current") {
+    snap.leaderboard.forEach((entry, idx) => {
+      const isFocused = !freeRoam && entry.id === snap.viewerSnakeId;
+      const snake = snap.snakes.get(entry.id);
+      const icon = CONTROL_LABELS[snake?.control ?? 1]?.icon ?? "🤖";
+      const li = document.createElement("li");
+      if (isFocused) li.className = "is-self";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "lb-name";
+      const crown = idx === 0 ? "👑" : "";
+      nameSpan.textContent = `${crown}${icon} ${entry.name}`;
+
+      const massSpan = document.createElement("span");
+      massSpan.className = "lb-mass";
+      massSpan.textContent = String(Math.round(entry.mass));
+
+      li.append(nameSpan, massSpan);
+      if (spectating) {
+        li.title = `Focus ${entry.name}`;
+        li.addEventListener("click", () => connectAndSpectate(entry.id));
+      }
+      leaderboardList.appendChild(li);
+    });
+  } else {
+    const rows = activeLbTab === "rank" ? sessionLbHistory.by_rank : sessionLbHistory.by_length;
+    rows.forEach((entry, idx) => {
+      const icon = CONTROL_LABELS[entry.control]?.icon ?? "🤖";
+      const li = document.createElement("li");
+      if (playing && entry.control === 0 && entry.name === myPlayerName) {
+        li.className = "is-self";
+      }
+
+      const nameSpan = document.createElement("span");
+      nameSpan.className = "lb-name";
+      const crown = idx === 0 ? "👑" : "";
+      nameSpan.textContent = `${crown}${icon} ${entry.name}`;
+
+      const valSpan = document.createElement("span");
+      valSpan.className = "lb-mass";
+      valSpan.textContent =
+        activeLbTab === "rank" ? `${entry.rank_points} pts` : `${entry.total_length}`;
+
+      li.append(nameSpan, valSpan);
+      leaderboardList.appendChild(li);
+    });
+  }
 }
 
 function sendCurrentInput(force = false): void {

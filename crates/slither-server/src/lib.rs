@@ -35,6 +35,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/agent/action", post(agent::agent_action))
         .route("/api/rl/stats", get(rl_stats))
         .route("/api/highscores", get(highscores_handler))
+        .route("/api/leaderboard/history", get(leaderboard_history_handler))
         .route("/mcp", post(mcp::mcp_handler))
         .fallback(assets::static_handler)
         .with_state(state)
@@ -72,6 +73,14 @@ async fn rl_stats(State(state): State<Arc<AppState>>) -> Json<Value> {
 async fn highscores_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let snap = state.highscores.lock().unwrap().snapshot();
     Json(serde_json::to_value(snap).unwrap_or_else(|_| json!({})))
+}
+
+async fn leaderboard_history_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let (by_rank, by_length) = state.session_leaderboard_snapshot();
+    Json(json!({
+        "by_rank": by_rank,
+        "by_length": by_length
+    }))
 }
 
 async fn metrics(State(state): State<Arc<AppState>>) -> impl IntoResponse {

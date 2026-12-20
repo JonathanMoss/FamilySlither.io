@@ -42,6 +42,10 @@ pub struct ArenaConfig {
 
     /// Extra magnetic pickup margin added to `head_radius + pellet.radius`.
     pub eat_margin: f32,
+    /// Extra distance beyond `eat_margin` where pellets are magnetically pulled toward the mouth.
+    pub magnet_margin: f32,
+    /// Speed (world units/sec) at which magnetized pellets zip into the snake's mouth.
+    pub magnet_pull_speed: f32,
     /// Target cap of ambient pellets trickled in naturally (trickles in from 0).
     pub target_ambient_pellets: usize,
     /// Soft cap on total ambient + lingered-drop pellets (oldest ambient recycled above this).
@@ -97,6 +101,8 @@ impl Default for ArenaConfig {
             max_radius: 32.0,
 
             eat_margin: 8.0,
+            magnet_margin: 35.0,
+            magnet_pull_speed: 340.0,
             target_ambient_pellets: 220,
             max_ambient_pellets: 380,
             ambient_pellet_spawn_per_sec: 8.0,

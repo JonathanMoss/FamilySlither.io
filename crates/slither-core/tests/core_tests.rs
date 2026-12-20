@@ -472,3 +472,49 @@ fn dropped_pellets_shrink_thin_out_and_linger_as_ambient() {
         assert!((p.value - 2.0).abs() < 1e-3);
     }
 }
+
+#[test]
+fn head_to_head_collision_kills_only_one_snake() {
+    let cfg = test_config();
+    let mut world = World::new_empty(cfg.clone(), 777);
+
+    // Two snakes heading directly into each other; snake A is larger and should survive.
+    let big_id = world.spawn_snake_at("Big", 0, ControlKind::Human, -24.0, 0.0, 0.0);
+    let small_id = world.spawn_snake_at("Small", 1, ControlKind::Human, 24.0, 0.0, std::f32::consts::PI);
+    world.get_snake_mut(big_id).unwrap().mass = 120.0;
+    world.get_snake_mut(big_id).unwrap().sync_size(&cfg);
+    world.rebuild_spatial_grids();
+
+    let mut total_deaths = 0usize;
+    for _ in 0..8 {
+        let ev = world.tick();
+        total_deaths += ev.deaths.len();
+        if total_deaths > 0 {
+            break;
+        }
+    }
+
+    assert_eq!(total_deaths, 1, "exactly one snake should die in a head-to-head hit");
+    assert!(world.get_snake(big_id).is_some(), "larger snake should survive");
+    assert!(world.get_snake(small_id).is_none(), "smaller snake should die");
+}
+
+#[test]
+fn pellet_magnet_pulls_nearby_pellets_into_mouth() {
+    let cfg = test_config();
+    let mut world = World::new_empty(cfg, 888);
+
+    // Snake stationary-ish heading +Y, pellet placed to the side (+X) within magnet range (~45u).
+    let sid = world.spawn_snake_at("Magnet", 0, ControlKind::Human, 0.0, 0.0, FRAC_PI_2);
+    world.spawn_pellet(42.0, 0.0, 2.0, 1, PelletKind::Ambient);
+    world.rebuild_spatial_grids();
+
+    let start_x = world.pellets[0].x;
+    world.tick();
+    // Pellet should have been pulled closer toward x=0 (or already eaten).
+    if let Some(p) = world.pellets.first() {
+        assert!(p.x < start_x - 3.0, "expected pellet to be pulled toward snake head");
+    } else {
+        assert!(world.get_snake(sid).unwrap().mass > 30.0);
+    }
+}

@@ -67,16 +67,22 @@ export class ArenaRenderer {
     }
   }
 
-  onSnapshotReceived(snap: Snapshot, now: number): void {
+  onSnapshotReceived(
+    snap: Snapshot,
+    now: number,
+    selfSnakeId = 0
+  ): { ateSelf: boolean; ateBig: boolean } {
     const currIds = new Set<number>();
     for (const p of snap.pellets) {
       currIds.add(p.id);
     }
+    let ateSelf = false;
+    let ateBig = false;
     // Detect pellets that vanished right next to a snake head -> magnet pull animation!
     for (const [pid, old] of this.lastPelletMap) {
       if (currIds.has(pid)) continue;
       let bestSnakeId = 0;
-      let bestDistSq = 95 * 95;
+      let bestDistSq = 115 * 115;
       for (const [sid, s] of snap.snakes) {
         if (s.segments.length < 2) continue;
         const dx = old.x - s.segments[0];
@@ -88,6 +94,10 @@ export class ArenaRenderer {
         }
       }
       if (bestSnakeId !== 0) {
+        if (selfSnakeId !== 0 && bestSnakeId === selfSnakeId) {
+          ateSelf = true;
+          if (old.radius >= 6.0) ateBig = true;
+        }
         this.magnetPellets.push({
           startX: old.x,
           startY: old.y,
@@ -107,6 +117,7 @@ export class ArenaRenderer {
     for (const p of snap.pellets) {
       this.lastPelletMap.set(p.id, { x: p.x, y: p.y, radius: p.radius, colorId: p.colorId });
     }
+    return { ateSelf, ateBig };
   }
 
   getCamera(): { x: number; y: number; zoom: number } {
@@ -426,12 +437,14 @@ export class ArenaRenderer {
       ctx.fill();
     }
 
-    // Nameplate & optional debug control badge.
+    // Nameplate with player/bot/RL icon & optional debug control badge.
     ctx.font = isSelf ? "700 13px system-ui, sans-serif" : "600 12px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillStyle = isSelf ? "#fde047" : "rgba(241, 245, 249, 0.88)";
-    const badge = debugEnabled ? ` [${CONTROL_LABELS[curr.control]?.tag ?? "?"}]` : "";
-    ctx.fillText(`${curr.name}${badge}`, hx, hy - curr.radius - 10);
+    ctx.fillStyle = isSelf ? "#fde047" : "rgba(241, 245, 249, 0.9)";
+    const meta = CONTROL_LABELS[curr.control];
+    const icon = meta?.icon ?? "🤖";
+    const badge = debugEnabled ? ` [${meta?.tag ?? "?"}]` : "";
+    ctx.fillText(`${icon} ${curr.name}${badge}`, hx, hy - curr.radius - 10);
 
     // Golden crown above the #1 leaderboard leader's head.
     if (isLeader) {

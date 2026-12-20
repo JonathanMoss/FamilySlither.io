@@ -4,10 +4,10 @@ A high-performance, self-hosted multiplayer Slither.io arena built in **Rust**, 
 
 ## Features
 
-- **Authoritative Rust Simulation (`slither-core`)**: Fixed-timestep 30 Hz physics, immutable head-trail arc-length segment kinematics, spatial hash grids for $O(1)$ neighborhood queries, self-collision immunity, boost trails, length-scaled death drops that gradually fade and thin, random high-value big pellet clusters, and isolated safe spawning.
+- **Authoritative Rust Simulation (`slither-core`)**: Fixed-timestep 30 Hz physics, immutable head-trail arc-length segment kinematics, spatial hash grids for $O(1)$ neighborhood queries, self-collision immunity, **angle+mass head-to-head resolution** (only 1 snake dies), **magnetic pellet suction** (`~35px` smooth pull into the snake's mouth), boost trails, length-scaled death drops that gradually fade and thin, random high-value big pellet clusters, and isolated safe spawning.
 - **Single-Binary Multiplayer Server (`slither-server`)**: Axum HTTP + compact little-endian binary WebSockets (`/ws`), embedded Vite frontend assets (`rust-embed`), native ONNX Runtime (`ort`) inference with live `.onnx` hot-reload, lazy debug raycast computation (zero raycast overhead when `/training` is closed), persistent **Family Hall of Fame** (`/api/highscores`), Prometheus metrics (`/metrics`), health endpoint (`/healthz`), and REST/MCP endpoints for external AI agents.
 - **Clean Player & Observer UI (`/`)**:
-  - Zero-clutter 60 FPS arena with smooth interpolation, dynamic zoom, minimap with **pulsing gold big-drop pings**, golden **crown on the #1 leader**, **pellet magnet** pickup animation, **death particle bursts**, and a live **kill feed**.
+  - Zero-clutter 60 FPS arena with smooth interpolation, dynamic zoom, minimap with **pulsing gold big-drop pings**, golden **crown on the #1 leader**, **magnetic pellet suction**, **death particle bursts**, a live **kill feed**, and **multi-tab leaderboard** (`Now`, `Rank` points over time, `Total` length over time via `/api/leaderboard/history`) with clear identity icons (`👤` Human, `🤖` Bot, `🧠` RL Bot, `⚡` MCP Agent).
   - **Zero-asset Web Audio synth** (ascending eat-combo bloops, boost hum, kill chime, death thud) with a persistent mute toggle.
   - **Mobile & tablet touch controls**: automatic virtual joystick + Boost button on touchscreens.
   - **Family Hall of Fame & Rich Death Recap**: persistent top scores right on the join modal, plus killer name, peak rank, kills, and survival time on respawn.

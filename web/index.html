@@ -23,9 +23,16 @@
     <!-- Top-center Live Kill Feed -->
     <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
-    <!-- Top-right Leaderboard -->
+    <!-- Top-right Multi-Tab Leaderboard -->
     <aside id="leaderboard" class="hud-panel" hidden>
-      <h2>Leaderboard</h2>
+      <div class="lb-header">
+        <h2>Leaderboard</h2>
+        <div class="lb-tabs" role="tablist" aria-label="Leaderboard views">
+          <button type="button" class="lb-tab is-active" data-lb-tab="current" role="tab" aria-selected="true">Now</button>
+          <button type="button" class="lb-tab" data-lb-tab="rank" role="tab" aria-selected="false">Rank</button>
+          <button type="button" class="lb-tab" data-lb-tab="length" role="tab" aria-selected="false">Total</button>
+        </div>
+      </div>
       <ol id="leaderboard-list"></ol>
     </aside>
 

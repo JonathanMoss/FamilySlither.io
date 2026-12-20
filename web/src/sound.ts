@@ -71,7 +71,11 @@ export class SoundEngine {
     if (!ctx) return;
 
     const now = performance.now();
-    if (now - this.lastEatAt < 450) {
+    // Rate-limit to ~12 pops/sec so eating dense trails sounds crisp & musical
+    if (now - this.lastEatAt < 80) {
+      return;
+    }
+    if (now - this.lastEatAt < 480) {
       this.combo = Math.min(12, this.combo + 1);
     } else {
       this.combo = 0;

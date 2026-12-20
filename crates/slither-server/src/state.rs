@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::Serialize;
 use slither_core::{
     pick_unique_bot_name, ControlKind, DeathEvent, DeathReason, SnakeId, World, NEURAL_BOT_NAMES,
     NUM_RAYS,
@@ -48,6 +49,23 @@ pub struct ServerMetrics {
     pub onnx_model_version: AtomicU64,
 }
 
+/// Per-session cumulative leaderboard stats for a player or bot.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionPlayerEntry {
+    pub name: String,
+    pub control: u8,
+    pub rank_points: u64,
+    pub total_length: u64,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct SessionPlayerAccum {
+    pub name: String,
+    pub control: u8,
+    pub rank_points: f64,
+    pub total_length: f64,
+}
+
 /// Shared application state passed into all Axum handlers and the game loop.
 pub struct AppState {
     pub config: ServerConfig,
@@ -60,6 +78,8 @@ pub struct AppState {
     pub debug_overlay: RwLock<Vec<SnakeDebugInfo>>,
     /// Persistent Family Hall of Fame records.
     pub highscores: Mutex<HighScores>,
+    /// Per-session cumulative ranking points & total length eaten (humans + bots).
+    pub session_stats: Mutex<HashMap<(String, u8), SessionPlayerAccum>>,
     /// Optional ONNX Runtime policy runner for `ControlKind::NeuralBot` snakes.
     pub onnx_runner: Mutex<Option<OnnxBotRunner>>,
     /// Last loaded modification timestamp of `config.onnx_model_path` for hot-reload.
@@ -128,6 +148,7 @@ impl AppState {
             agent_tokens: Mutex::new(HashMap::new()),
             debug_overlay: RwLock::new(Vec::new()),
             highscores: Mutex::new(highscores),
+            session_stats: Mutex::new(HashMap::new()),
             onnx_runner: Mutex::new(onnx_runner),
             onnx_last_mtime: Mutex::new(initial_mtime),
             token_counter: AtomicU64::new(1),
@@ -156,6 +177,40 @@ impl AppState {
         if map.remove(token).is_some() {
             self.metrics.agent_sessions.store(map.len(), Ordering::Relaxed);
         }
+    }
+
+    /// Returns `(by_rank, by_length)` top-10 session leaderboard tables.
+    pub fn session_leaderboard_snapshot(
+        &self,
+    ) -> (Vec<SessionPlayerEntry>, Vec<SessionPlayerEntry>) {
+        let map = self.session_stats.lock().unwrap();
+        let all: Vec<SessionPlayerEntry> = map
+            .values()
+            .map(|a| SessionPlayerEntry {
+                name: a.name.clone(),
+                control: a.control,
+                rank_points: a.rank_points.round() as u64,
+                total_length: a.total_length.round() as u64,
+            })
+            .collect();
+
+        let mut by_rank = all.clone();
+        by_rank.sort_by(|a, b| {
+            b.rank_points
+                .cmp(&a.rank_points)
+                .then_with(|| b.total_length.cmp(&a.total_length))
+        });
+        by_rank.truncate(10);
+
+        let mut by_length = all;
+        by_length.sort_by(|a, b| {
+            b.total_length
+                .cmp(&a.total_length)
+                .then_with(|| b.rank_points.cmp(&a.rank_points))
+        });
+        by_length.truncate(10);
+
+        (by_rank, by_length)
     }
 
     /// Formats Prometheus text exposition metrics.
@@ -387,6 +442,49 @@ pub fn spawn_game_loop(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
                     .collect();
 
                 let events = world.tick();
+
+                // Accumulate per-session Top-3 ranking points & total length eaten.
+                {
+                    let dt = world.config.tick_dt as f64;
+                    let top3 = world.leaderboard(3);
+                    let mut stats = state.session_stats.lock().unwrap();
+                    for snake in &world.snakes {
+                        if !snake.alive {
+                            continue;
+                        }
+                        let eaten = (snake.eaten_ambient_mass
+                            + snake.eaten_death_drop_mass
+                            + snake.eaten_enemy_trail_mass) as f64;
+                        if eaten > 0.0 {
+                            let key = (snake.name.clone(), snake.control as u8);
+                            let entry = stats.entry(key).or_insert_with(|| SessionPlayerAccum {
+                                name: snake.name.clone(),
+                                control: snake.control as u8,
+                                rank_points: 0.0,
+                                total_length: 0.0,
+                            });
+                            entry.total_length += eaten;
+                        }
+                    }
+                    for (pos, (sid, _)) in top3.iter().enumerate() {
+                        if let Some(s) = world.get_snake(*sid) {
+                            let pts = match pos {
+                                0 => 3.0 * dt,
+                                1 => 2.0 * dt,
+                                2 => 1.0 * dt,
+                                _ => 0.0,
+                            };
+                            let key = (s.name.clone(), s.control as u8);
+                            let entry = stats.entry(key).or_insert_with(|| SessionPlayerAccum {
+                                name: s.name.clone(),
+                                control: s.control as u8,
+                                rank_points: 0.0,
+                                total_length: 0.0,
+                            });
+                            entry.rank_points += pts;
+                        }
+                    }
+                }
 
                 let kill_feed: Vec<KillFeedEvent> = events
                     .deaths

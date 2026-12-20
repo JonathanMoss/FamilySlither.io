@@ -38,9 +38,9 @@ export const PELLET_COLORS: string[] = [
   "#ffffff",
 ];
 
-export const CONTROL_LABELS: Record<number, { tag: string; color: string }> = {
-  0: { tag: "HUMAN", color: "#38bdf8" },
-  1: { tag: "BOT", color: "#94a3b8" },
-  2: { tag: "ONNX", color: "#c084fc" },
-  3: { tag: "AGENT", color: "#4ade80" },
+export const CONTROL_LABELS: Record<number, { tag: string; icon: string; color: string }> = {
+  0: { tag: "HUMAN", icon: "👤", color: "#38bdf8" },
+  1: { tag: "BOT", icon: "🤖", color: "#94a3b8" },
+  2: { tag: "ONNX", icon: "🧠", color: "#c084fc" },
+  3: { tag: "AGENT", icon: "⚡", color: "#4ade80" },
 };

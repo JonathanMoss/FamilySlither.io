@@ -395,16 +395,19 @@ impl World {
         // 3. Rebuild spatial grids for post-movement collision & pellet queries.
         self.rebuild_spatial_grids();
 
-        // 4. Pellet consumption (head vs pellet_grid).
+        // 4. Pellet consumption & smooth magnetic suction into snakes' mouths.
         let mut eaten_flags = vec![false; self.pellets.len()];
+        let mut pull_targets: Vec<Option<(f32, f32, f32)>> = vec![None; self.pellets.len()];
         let eat_margin = self.config.eat_margin;
+        let magnet_margin = self.config.magnet_margin;
+        let magnet_step = self.config.magnet_pull_speed * self.config.tick_dt;
         for snake in &mut self.snakes {
             if !snake.alive {
                 continue;
             }
             let hx = snake.head_x();
             let hy = snake.head_y();
-            let query_r = snake.radius + 14.0 + eat_margin;
+            let query_r = snake.radius + 14.0 + eat_margin + magnet_margin;
 
             let mut gained_mass = 0.0f32;
             let sid = snake.id;
@@ -415,8 +418,9 @@ impl World {
                 }
                 let dx = entry.x - hx;
                 let dy = entry.y - hy;
+                let dist_sq = dx * dx + dy * dy;
                 let eat_r = snake.radius + entry.radius + eat_margin;
-                if dx * dx + dy * dy <= eat_r * eat_r {
+                if dist_sq <= eat_r * eat_r {
                     eaten_flags[pidx] = true;
                     let p = &self.pellets[pidx];
                     gained_mass += p.value;
@@ -440,6 +444,17 @@ impl World {
                         }
                     }
                     events.pellets_eaten += 1;
+                } else if magnet_margin > 0.0 {
+                    let mag_r = eat_r + magnet_margin;
+                    if dist_sq <= mag_r * mag_r {
+                        let replace = match pull_targets[pidx] {
+                            Some((_, _, best_d2)) => dist_sq < best_d2,
+                            None => true,
+                        };
+                        if replace {
+                            pull_targets[pidx] = Some((hx, hy, dist_sq));
+                        }
+                    }
                 }
             });
 
@@ -447,6 +462,24 @@ impl World {
                 snake.mass += gained_mass;
                 snake.score += gained_mass;
                 snake.sync_size(&self.config);
+            }
+        }
+
+        // Pull magnetized pellets smoothly toward the nearest snake's mouth.
+        if magnet_step > 0.0 {
+            for (pidx, target) in pull_targets.into_iter().enumerate() {
+                if eaten_flags[pidx] {
+                    continue;
+                }
+                if let Some((tx, ty, dist_sq)) = target {
+                    let dist = dist_sq.sqrt();
+                    if dist > 1e-3 {
+                        let step = magnet_step.min(dist);
+                        let p = &mut self.pellets[pidx];
+                        p.x += (tx - p.x) * (step / dist);
+                        p.y += (ty - p.y) * (step / dist);
+                    }
+                }
             }
         }
 
@@ -508,6 +541,59 @@ impl World {
             if let Some(k_idx) = killer_idx {
                 let killer_id = self.snakes[k_idx].id;
                 pending_deaths.push((snake_idx, DeathReason::SnakeCollision { killer_id }));
+            }
+        }
+
+        // 5c. Resolve mutual head-to-head collisions so only ONE snake dies:
+        //     - Whoever ran more nose-first into the other's side dies.
+        //     - On a dead-even head-on hit, the larger snake survives (tie-break: boosting, then lower id).
+        if pending_deaths.len() >= 2 {
+            let mut spared: Vec<usize> = Vec::new();
+            for i in 0..pending_deaths.len() {
+                let (idx_a, reason_a) = pending_deaths[i];
+                let DeathReason::SnakeCollision { killer_id: kid_a } = reason_a else {
+                    continue;
+                };
+                if spared.contains(&idx_a) {
+                    continue;
+                }
+                let id_a = self.snakes[idx_a].id;
+                for j in (i + 1)..pending_deaths.len() {
+                    let (idx_b, reason_b) = pending_deaths[j];
+                    let DeathReason::SnakeCollision { killer_id: kid_b } = reason_b else {
+                        continue;
+                    };
+                    if spared.contains(&idx_b) {
+                        continue;
+                    }
+                    let id_b = self.snakes[idx_b].id;
+                    if kid_a == id_b && kid_b == id_a {
+                        let sa = &self.snakes[idx_a];
+                        let sb = &self.snakes[idx_b];
+                        let dx = sb.head_x() - sa.head_x();
+                        let dy = sb.head_y() - sa.head_y();
+                        let dist = (dx * dx + dy * dy).sqrt().max(1e-4);
+                        let nx = dx / dist;
+                        let ny = dy / dist;
+                        let dot_a = sa.heading.cos() * nx + sa.heading.sin() * ny;
+                        let dot_b = sb.heading.cos() * (-nx) + sb.heading.sin() * (-ny);
+
+                        let a_survives = if (dot_a - dot_b).abs() > 0.12 {
+                            dot_a < dot_b
+                        } else if (sa.mass - sb.mass).abs() > 1.0 {
+                            sa.mass > sb.mass
+                        } else if sa.is_boosting != sb.is_boosting {
+                            sa.is_boosting
+                        } else {
+                            sa.id < sb.id
+                        };
+
+                        spared.push(if a_survives { idx_a } else { idx_b });
+                    }
+                }
+            }
+            if !spared.is_empty() {
+                pending_deaths.retain(|(idx, _)| !spared.contains(idx));
             }
         }
 
