@@ -17,7 +17,10 @@ let debugEnabled = isTrainingView;
 const arenaCanvas = document.getElementById("arena-canvas") as HTMLCanvasElement;
 const minimapCanvas = document.getElementById("minimap-canvas") as HTMLCanvasElement;
 const hudEl = document.getElementById("hud") as HTMLElement;
+const hudToggleBtn = document.getElementById("hud-toggle") as HTMLButtonElement;
+const hudSummaryEl = document.getElementById("hud-summary") as HTMLElement;
 const leaderboardEl = document.getElementById("leaderboard") as HTMLElement;
+const lbToggleBtn = document.getElementById("lb-toggle") as HTMLButtonElement;
 const leaderboardList = document.getElementById("leaderboard-list") as HTMLOListElement;
 const lbTabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>(".lb-tab"));
 const hudMass = document.getElementById("hud-mass") as HTMLElement;
@@ -43,6 +46,7 @@ const hofPanel = document.getElementById("hall-of-fame") as HTMLElement;
 const hofList = document.getElementById("hof-list") as HTMLOListElement;
 
 const spectateBar = document.getElementById("spectate-bar") as HTMLElement;
+const specToggleBtn = document.getElementById("spec-toggle") as HTMLButtonElement;
 const specName = document.getElementById("spec-name") as HTMLElement;
 const specPrev = document.getElementById("spec-prev") as HTMLButtonElement;
 const specNext = document.getElementById("spec-next") as HTMLButtonElement;
@@ -76,6 +80,47 @@ muteBtn.addEventListener("click", () => {
 
 zoomOutBtn.addEventListener("click", () => renderer.adjustZoom(0.86));
 zoomInBtn.addEventListener("click", () => renderer.adjustZoom(1.16));
+
+// Foldable HUD, Leaderboard & Spectator bar (auto-folded on narrow mobile screens)
+const isCompactScreen = window.innerWidth <= 768;
+
+function initCollapsiblePanel(
+  panel: HTMLElement,
+  toggleBtn: HTMLButtonElement,
+  storageKey: string,
+  defaultCollapsed: boolean
+): void {
+  let collapsed = defaultCollapsed;
+  try {
+    const saved = window.localStorage.getItem(storageKey);
+    if (saved === "1") collapsed = true;
+    else if (saved === "0") collapsed = false;
+  } catch {
+    // Ignore storage errors
+  }
+
+  const apply = () => {
+    panel.classList.toggle("is-collapsed", collapsed);
+    toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  };
+  apply();
+
+  toggleBtn.addEventListener("pointerdown", (e) => e.stopPropagation());
+  toggleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    collapsed = !collapsed;
+    apply();
+    try {
+      window.localStorage.setItem(storageKey, collapsed ? "1" : "0");
+    } catch {
+      // Ignore storage errors
+    }
+  });
+}
+
+initCollapsiblePanel(hudEl, hudToggleBtn, "family-slither-hud-collapsed", isCompactScreen);
+initCollapsiblePanel(leaderboardEl, lbToggleBtn, "family-slither-lb-collapsed", isCompactScreen);
+initCollapsiblePanel(spectateBar, specToggleBtn, "family-slither-spec-collapsed", false);
 
 // Training-only controls remain hidden on standard `/` page.
 if (isTrainingView) {
@@ -503,12 +548,16 @@ function updateHudAndLeaderboard(snap: Snapshot): void {
   }
 
   let rankText = `- / ${snap.totalSnakes}`;
+  let shortRank = "-";
   snap.leaderboard.forEach((entry, idx) => {
     if (!freeRoam && entry.id === snap.viewerSnakeId) {
       rankText = `${idx + 1} / ${snap.totalSnakes}`;
+      shortRank = `#${idx + 1}`;
     }
   });
   hudRank.textContent = rankText;
+  const massDisplay = followed ? String(Math.round(followed.mass)) : "-";
+  hudSummaryEl.textContent = `Len ${massDisplay} · ${shortRank}`;
 
   leaderboardList.textContent = "";
   if (activeLbTab === "current") {

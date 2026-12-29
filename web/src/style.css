@@ -58,7 +58,57 @@ body {
 #hud {
   top: 14px;
   left: 14px;
-  min-width: 140px;
+  min-width: 144px;
+}
+
+#hud.is-collapsed {
+  min-width: 0;
+  padding: 6px 10px;
+}
+
+.panel-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  pointer-events: auto;
+  text-align: left;
+}
+
+.hud-toggle {
+  margin-bottom: 4px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+
+#hud.is-collapsed .hud-toggle {
+  margin-bottom: 0;
+}
+
+.toggle-chevron {
+  font-size: 11px;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.hud-panel.is-collapsed .toggle-chevron {
+  transform: rotate(-90deg);
+}
+
+.panel-body {
+  display: block;
+}
+
+.hud-panel.is-collapsed .panel-body {
+  display: none;
 }
 
 .hud-row {
@@ -93,16 +143,24 @@ body {
   width: 236px;
 }
 
+#leaderboard.is-collapsed {
+  width: auto;
+  padding: 6px 10px;
+}
+
 .lb-header {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
-#leaderboard h2 {
-  margin: 0;
-  font-size: 13px;
+#leaderboard.is-collapsed .lb-header {
+  margin-bottom: 0;
+}
+
+.lb-title-text {
+  font-size: 12.5px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--accent);
@@ -112,6 +170,7 @@ body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
+  margin-bottom: 6px;
   pointer-events: auto;
 }
 
@@ -401,10 +460,85 @@ dialog h1 {
   gap: 8px;
   pointer-events: auto;
   padding: 8px 12px;
+  max-width: calc(100vw - 20px);
 }
 
 .spectate-bar[hidden] {
   display: none;
+}
+
+.spec-controls-body {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.spectate-bar.is-collapsed .spec-controls-body {
+  display: none;
+}
+
+.spec-toggle-btn {
+  padding: 6px 8px;
+  min-width: 28px;
+}
+
+.spectate-bar.is-collapsed .spec-toggle-btn {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 768px) {
+  #hud {
+    top: 8px;
+    left: 8px;
+  }
+
+  #leaderboard {
+    top: 8px;
+    right: 8px;
+    width: 204px;
+  }
+
+  #leaderboard.is-collapsed {
+    width: auto;
+  }
+
+  #minimap-canvas {
+    width: 96px;
+    height: 96px;
+    right: 8px;
+    bottom: 8px;
+  }
+
+  .touch-boost {
+    right: 16px;
+    bottom: 118px;
+    width: 70px;
+    height: 70px;
+  }
+
+  .touch-joy {
+    left: 16px;
+    bottom: 16px;
+    width: 108px;
+    height: 108px;
+  }
+
+  .spectate-bar {
+    bottom: 8px;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .spec-target {
+    min-width: 96px;
+  }
+
+  .spec-btn {
+    padding: 5px 8px;
+    font-size: 11.5px;
+  }
 }
 
 .spec-target {

@@ -10,39 +10,50 @@
   <body>
     <canvas id="arena-canvas" aria-label="Slither arena"></canvas>
 
-    <!-- Top-left HUD: Score, FPS, Ping, Mute, Debug indicator -->
+    <!-- Top-left HUD: Score, FPS, Ping, Mute, Zoom, Debug indicator (foldable) -->
     <aside id="hud" class="hud-panel" hidden>
-      <div class="hud-row"><span>Length</span><strong id="hud-mass">30</strong></div>
-      <div class="hud-row"><span>Rank</span><strong id="hud-rank">-</strong></div>
-      <div class="hud-row"><span>FPS</span><strong id="hud-fps">60</strong></div>
-      <div class="hud-row"><span>Ping</span><strong id="hud-ping">-- ms</strong></div>
-      <div id="boost-meter-wrap" class="boost-meter-wrap" hidden>
-        <div class="boost-meter-label"><span>Boost</span><span id="boost-meter-text">Ready</span></div>
-        <div class="boost-meter-track"><div id="boost-meter-bar" class="boost-meter-bar"></div></div>
+      <button id="hud-toggle" type="button" class="panel-toggle hud-toggle" aria-expanded="true" aria-controls="hud-body">
+        <span id="hud-summary">Len 30 · #-</span>
+        <span class="toggle-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div id="hud-body" class="panel-body">
+        <div class="hud-row"><span>Length</span><strong id="hud-mass">30</strong></div>
+        <div class="hud-row"><span>Rank</span><strong id="hud-rank">-</strong></div>
+        <div class="hud-row"><span>FPS</span><strong id="hud-fps">60</strong></div>
+        <div class="hud-row"><span>Ping</span><strong id="hud-ping">-- ms</strong></div>
+        <div id="boost-meter-wrap" class="boost-meter-wrap" hidden>
+          <div class="boost-meter-label"><span>Boost</span><span id="boost-meter-text">Ready</span></div>
+          <div class="boost-meter-track"><div id="boost-meter-bar" class="boost-meter-bar"></div></div>
+        </div>
+        <button id="mute-btn" type="button" class="mute-btn" aria-label="Toggle sound">🔊 Sound On</button>
+        <div class="zoom-row" aria-label="Camera zoom">
+          <button id="zoom-out-btn" type="button" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">−</button>
+          <span class="zoom-label">Zoom</span>
+          <button id="zoom-in-btn" type="button" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+        </div>
+        <div id="hud-debug-badge" class="debug-badge" hidden>DEBUG OVERLAY ON</div>
       </div>
-      <button id="mute-btn" type="button" class="mute-btn" aria-label="Toggle sound">🔊 Sound On</button>
-      <div class="zoom-row" aria-label="Camera zoom">
-        <button id="zoom-out-btn" type="button" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">−</button>
-        <span class="zoom-label">Zoom</span>
-        <button id="zoom-in-btn" type="button" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
-      </div>
-      <div id="hud-debug-badge" class="debug-badge" hidden>DEBUG OVERLAY ON</div>
     </aside>
 
     <!-- Top-center Live Kill Feed -->
     <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
 
-    <!-- Top-right Multi-Tab Leaderboard -->
+    <!-- Top-right Multi-Tab Leaderboard (foldable) -->
     <aside id="leaderboard" class="hud-panel" hidden>
       <div class="lb-header">
-        <h2>Leaderboard</h2>
+        <button id="lb-toggle" type="button" class="panel-toggle lb-toggle" aria-expanded="true" aria-controls="lb-body">
+          <span class="lb-title-text">🏆 Leaderboard</span>
+          <span class="toggle-chevron" aria-hidden="true">▾</span>
+        </button>
+      </div>
+      <div id="lb-body" class="panel-body">
         <div class="lb-tabs" role="tablist" aria-label="Leaderboard views">
           <button type="button" class="lb-tab is-active" data-lb-tab="current" role="tab" aria-selected="true">Now</button>
           <button type="button" class="lb-tab" data-lb-tab="rank" role="tab" aria-selected="false">Rank</button>
           <button type="button" class="lb-tab" data-lb-tab="length" role="tab" aria-selected="false">Total</button>
         </div>
+        <ol id="leaderboard-list"></ol>
       </div>
-      <ol id="leaderboard-list"></ol>
     </aside>
 
     <!-- Bottom-left Live RL Training Panel -->
@@ -58,17 +69,20 @@
       <svg id="rl-sparkline" class="rl-sparkline" viewBox="0 0 220 48" preserveAspectRatio="none" aria-label="RL reward history"></svg>
     </aside>
 
-    <!-- Bottom-center Spectator Controls -->
+    <!-- Bottom-center Spectator Controls (foldable) -->
     <nav id="spectate-bar" class="hud-panel spectate-bar" hidden aria-label="Spectator controls">
-      <button id="spec-prev" type="button" class="spec-btn">◀ Prev</button>
-      <div class="spec-target">
-        <span class="spec-label">Viewing</span>
-        <strong id="spec-name">Auto</strong>
+      <button id="spec-toggle" type="button" class="spec-btn spec-toggle-btn" aria-expanded="true" aria-controls="spec-controls-body" title="Hide/show observer controls">▾</button>
+      <div id="spec-controls-body" class="spec-controls-body">
+        <button id="spec-prev" type="button" class="spec-btn">◀ Prev</button>
+        <div class="spec-target">
+          <span class="spec-label">Viewing</span>
+          <strong id="spec-name">Auto</strong>
+        </div>
+        <button id="spec-next" type="button" class="spec-btn">Next ▶</button>
+        <button id="spec-free" type="button" class="spec-btn">Free Roam</button>
+        <button id="spec-onnx" type="button" class="spec-btn spec-accent" hidden>Follow [ONNX]</button>
+        <button id="spec-debug" type="button" class="spec-btn" hidden>Rays</button>
       </div>
-      <button id="spec-next" type="button" class="spec-btn">Next ▶</button>
-      <button id="spec-free" type="button" class="spec-btn">Free Roam</button>
-      <button id="spec-onnx" type="button" class="spec-btn spec-accent" hidden>Follow [ONNX]</button>
-      <button id="spec-debug" type="button" class="spec-btn" hidden>Rays</button>
       <button id="spec-play" type="button" class="spec-btn spec-primary">Play</button>
     </nav>
 
